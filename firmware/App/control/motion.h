@@ -1,0 +1,100 @@
+/*
+ * motion.h - straight moves and pivot turns.
+ *
+ * Two halves:
+ *   - motion_tick() runs in the control loop (CONTROL_MODE_MOTION). It steps a forward
+ *     profile (mm) and a rotation profile (deg), and closes two loops:
+ *         forward:  encoder distance (average of both sides)  -> forward PID
+ *         rotation: gyro heading (skid steer: never encoders)  -> rotation PID
+ *     plus wall centring on straights (disabled during turns), then mixes
+ *         left = forward + rotation,  right = forward - rotation
+ *     so a positive rotation command turns clockwise (right).
+ *   - The rest is called from the main loop. motion_forward_*(), motion_turn() and
+ *     motion_stop_at_front_wall() block until the move is finished (they keep feeding
+ *     the control-loop heartbeat while they wait). motion_start_forward() and
+ *     motion_extend_mm() are non-blocking, for the search, which decides while moving.
+ *
+ * Heading is held as an absolute target: each turn adds exactly +/-90 or 180 degrees,
+ * so turn errors do not add up over a run.
+ *
+ * Cell boundary flag: a forward move can be given the distance of its first cell
+ * boundary. Each time the measured distance passes a boundary (then every
+ * CELL_SIZE_MM), the boundary counter increments. The planner uses this to update the
+ * mouse position and read the walls of the cell it has just entered (the side sensors
+ * are IR_SIDE_SENSOR_AHEAD_MM ahead of the centre, so they are inside the new cell).
+ *
+ * All moves need the drive-train TODOs in config.h; they return false otherwise.
+ */
+#ifndef CONTROL_MOTION_H
+#define CONTROL_MOTION_H
+
+#include <stdbool.h>
+#include <stdint.h>
+
+typedef enum {
+    TURN_LEFT = 0,    /* 90 deg counter-clockwise */
+    TURN_RIGHT,       /* 90 deg clockwise */
+    TURN_AROUND       /* 180 deg */
+} turn_t;
+
+#define MOTION_NO_BOUNDARY (-1.0f)
+
+/* ---------- control-loop side ---------- */
+
+/* Compute left/right duties for this tick. Returns false on a motion fault (tracking
+ * error too large or timeout); the control loop then stops the motors. */
+bool motion_tick(float *left_duty, float *right_duty);
+
+/* Clear PID state and re-zero the setpoints at the current position and heading.
+ * Called by control_set_mode() when entering CONTROL_MODE_MOTION. */
+void motion_reset_controllers(void);
+
+/* ---------- main-loop side ---------- */
+
+void motion_init(void);
+
+/* Enter CONTROL_MODE_MOTION holding the current position/heading. Returns false if
+ * the drive-train constants are missing, the gyro is not working or a fault is
+ * latched. */
+bool motion_enable(void);
+
+/* Back to CONTROL_MODE_OFF (motors off). */
+void motion_disable(void);
+
+/* Blocking moves. Return false on a fault. */
+bool motion_forward_mm(float distance_mm, float max_speed_mm_s, float accel_mm_s2);
+bool motion_forward_cells(uint8_t cells, float max_speed_mm_s, float accel_mm_s2);
+bool motion_turn(turn_t turn);
+
+/* If a wall is ahead and the front sensor is calibrated (FRONT_WALL_CENTERED_MM),
+ * creep forward/back until the mouse is centred in the cell. Blocking. */
+bool motion_stop_at_front_wall(void);
+
+/* Non-blocking forward move ending at speed 0. `first_boundary_mm` = distance to the
+ * first cell boundary, or MOTION_NO_BOUNDARY. */
+void motion_start_forward(float distance_mm, float max_speed_mm_s, float accel_mm_s2,
+                          float first_boundary_mm);
+
+/* Lengthen the running forward move (keep driving straight). */
+void motion_extend_mm(float extra_mm);
+
+/* True while a profile is running. */
+bool motion_busy(void);
+
+/* Wait for the current move to finish (feeds the heartbeat). False on a fault. */
+bool motion_wait(void);
+
+/* Returns true once for every cell boundary crossed since the last call. */
+bool motion_take_boundary(void);
+
+/* Enable/disable wall centring on straights (default on; still needs
+ * WALL_CENTER_KP_DEG_PER_MM > 0 to do anything). */
+void motion_set_wall_centering(bool enabled);
+
+/* Tracking errors from the last tick, for telemetry. */
+float motion_forward_error_mm(void);
+float motion_rotation_error_deg(void);
+
+const char *motion_fault_reason(void);
+
+#endif /* CONTROL_MOTION_H */
