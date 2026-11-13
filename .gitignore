@@ -1,0 +1,38 @@
+# ---- STM32CubeIDE build output ----
+Debug/
+Release/
+*.o
+*.d
+*.su
+*.cyclo
+*.elf
+*.map
+/firmware/**/*.bin
+/*.bin
+/firmware/**/*.hex
+*.list
+# CubeIDE workspace (.project, .cproject, .mxproject and *.ioc stay tracked)
+.metadata/
+
+# ---- host builds ----
+tests/build/
+tools/sim/build/
+__pycache__/
+
+# ---- KiCad backups and caches ----
+*-backups/
+fp-info-cache
+*.kicad_prl
+*.lck
+_autosave-*
+\#auto_saved_files\#
+# KiCad local history (it is its own git repository)
+.history/
+# Freerouting scratch file
+temp-freerouting.dsn
+
+# ---- editors / OS ----
+.vscode/
+*.swp
+*~
+.DS_Store
