@@ -1,0 +1,5 @@
+(sym_lib_table
+	(version 7)
+	(lib (name "Pololu") (type "KiCad") (uri "${KIPRJMOD}/lib/Pololu.kicad_sym") (options "") (descr ""))
+	(lib (name "WeAct") (type "KiCad") (uri "${KIPRJMOD}/lib/WeAct-BlackPill_DIP-40_W15.24mm-SWD.kicad_sym") (options "") (descr ""))
+)
