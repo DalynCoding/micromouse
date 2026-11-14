@@ -36,9 +36,8 @@ docs/            setup notes, calibration logs
 - Written, not yet run on hardware: all drivers, the control loop, motion, the app
   state machine and the hardware test modes.
 - The CubeMX project is in `firmware/`, with the `main.c` hooks and `App/` in the
-  build. It compiles with 0 errors / 0 warnings. A few CubeMX settings still differ
-  from [docs/cubemx-setup.md](docs/cubemx-setup.md); see "Known CubeMX fixes" there
-  (the USART1 interrupt one is required for any Bluetooth output).
+  build. Its settings match [docs/cubemx-setup.md](docs/cubemx-setup.md) and it
+  compiles with 0 errors / 0 warnings.
 - **Needs measuring:** gearbox ratio, tire diameter, start-position offset, motor /
   encoder / gyro direction signs, IR calibration tables and thresholds, PID gains.
   All of these are marked `TODO` in `firmware/App/config.h`. The maze program refuses to
