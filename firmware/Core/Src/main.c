@@ -21,7 +21,8 @@
 
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
-
+#include "app.h"
+#include "control/control_loop.h"
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -111,7 +112,7 @@ int main(void)
   MX_TIM5_Init();
   MX_USART1_UART_Init();
   /* USER CODE BEGIN 2 */
-
+  app_init();   /* starts PWM (TIM4), encoders (TIM2/TIM3) and the 1 kHz tick (TIM5) */
   /* USER CODE END 2 */
 
   /* Infinite loop */
@@ -121,6 +122,7 @@ int main(void)
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */
+    app_run();
   }
   /* USER CODE END 3 */
 }
@@ -549,7 +551,12 @@ static void MX_GPIO_Init(void)
 }
 
 /* USER CODE BEGIN 4 */
-
+void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim)
+{
+  if (htim->Instance == TIM5) {
+    control_tick();
+  }
+}
 /* USER CODE END 4 */
 
 /**
