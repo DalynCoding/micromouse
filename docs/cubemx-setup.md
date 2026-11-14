@@ -1,12 +1,30 @@
 # CubeMX / CubeIDE setup
 
-There is no CubeMX project in `firmware/` yet: the folder only contains `App/`. Generate
-the project with the settings below, add the `main.c` hooks, and add `App/` to the build.
+The CubeMX project (`firmware/firmware.ioc`) exists and sections 4–6 below are done
+(`main.c` hooks, `App/` in `.cproject`, linker script). This file records the intended
+settings in case the project is regenerated or recreated.
 The firmware forces the critical timer values itself (TIM4 period, TIM5 rate), but the
 pin muxing, clocks and NVIC settings must come from CubeMX.
 
 All pins below were checked against the KiCad netlist (`hardware/MicromousePCB`) and
 match the pin map in `CLAUDE.md`.
+
+## Known CubeMX fixes (checked 2026-11-14 against `firmware.ioc`)
+
+The generated project differs from the settings below in these places. Open
+`firmware.ioc`, change them, then *Project → Generate Code* (user code is kept).
+
+| # | Where | Now | Change to | Why |
+|---|---|---|---|---|
+| 1 | *System Core → NVIC* | USART1 global interrupt **off** | **Enabled** | **Required.** Telemetry/printf uses interrupt-driven TX; without `USART1_IRQHandler` nothing is ever sent over Bluetooth after the first buffer. |
+| 2 | *System Core → NVIC* | SysTick priority 15, TIM5 0 | SysTick **0**, TIM5 **1**, USART1 **2** | `board_init()` forces these at run time, so this only keeps the `.ioc` honest. |
+| 3 | *Timers → TIM2* and *TIM3* | Encoder Mode = TI1, filter 0 | Encoder Mode = **TI1 and TI2**, Input Filter **4** (both channels) | `encoders_init()` forces 4x decoding and the filter, so this keeps the `.ioc` honest. |
+| 4 | PC13 (*GPIO*) | initial output level Low (LED **on** at boot) | **High** | LED is active low. `led_init()` turns it off, so this is cosmetic. |
+| 5 | PB10 | GPIO_EXTI10 (rising edge, EXTI15_10 interrupt enabled at priority 0) | **GPIO_Input**, no pull | The IMU interrupt is not used. Harmless unless INT1 is configured, but it should not be an enabled priority-0 interrupt. |
+| 6 | *Timers → TIM4* | auto-reload preload Disable | Enable | Minor: `motors_init()` sets ARR before PWM starts and it never changes. |
+
+The clock tree (PLL /M 12, ×N 96, /P 2 → 100 MHz, APB1 50 MHz) is a valid alternative
+to the /25 ×200 values below. Every pin matches the pin map.
 
 ## 1. New project
 

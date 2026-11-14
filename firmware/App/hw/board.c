@@ -8,6 +8,16 @@
 
 void board_init(void)
 {
+    /* Interrupt priorities (lower number = more urgent). CubeMX should already set
+     * these (docs/cubemx-setup.md), but they matter for safety, so force them:
+     * control_tick() runs blocking I2C / ADC reads with HAL timeouts inside the TIM5
+     * interrupt. Those timeouts count SysTick, so SysTick must be able to preempt
+     * TIM5, otherwise a stuck I2C bus would hang the control loop with the motors
+     * running. Setting a priority does not enable an interrupt. */
+    HAL_NVIC_SetPriority(SysTick_IRQn, 0, 0);
+    HAL_NVIC_SetPriority(TIM5_IRQn, 1, 0);
+    HAL_NVIC_SetPriority(USART1_IRQn, 2, 0);
+
     CoreDebug->DEMCR |= CoreDebug_DEMCR_TRCENA_Msk;
     DWT->CYCCNT = 0;
     DWT->CTRL |= DWT_CTRL_CYCCNTENA_Msk;

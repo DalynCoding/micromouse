@@ -35,8 +35,10 @@ docs/            setup notes, calibration logs
   logic (unit tests + simulator), velocity profile and PID.
 - Written, not yet run on hardware: all drivers, the control loop, motion, the app
   state machine and the hardware test modes.
-- **Missing:** the CubeMX project itself. Generate it with
-  [docs/cubemx-setup.md](docs/cubemx-setup.md) (settings, `main.c` hooks, build setup).
+- The CubeMX project is in `firmware/`, with the `main.c` hooks and `App/` in the
+  build. It compiles with 0 errors / 0 warnings. A few CubeMX settings still differ
+  from [docs/cubemx-setup.md](docs/cubemx-setup.md); see "Known CubeMX fixes" there
+  (the USART1 interrupt one is required for any Bluetooth output).
 - **Needs measuring:** gearbox ratio, tire diameter, start-position offset, motor /
   encoder / gyro direction signs, IR calibration tables and thresholds, PID gains.
   All of these are marked `TODO` in `firmware/App/config.h`. The maze program refuses to
@@ -47,15 +49,15 @@ docs/            setup notes, calibration logs
 
 ### Firmware
 
-1. Generate the CubeMX project and add `App/` to the build:
-   [docs/cubemx-setup.md](docs/cubemx-setup.md).
+1. *File → Open Projects from File System…* → `firmware/` (the `.cproject` already
+   compiles `App/`; setup details in [docs/cubemx-setup.md](docs/cubemx-setup.md)).
 2. In STM32CubeIDE: *Project → Build Project* (or `Ctrl+B`). The output is
    `firmware/Debug/firmware.elf`.
 
 Headless build, if you prefer the command line:
 
 ```bash
-/opt/st/stm32cubeide_*/stm32cubeide --launcher.suppressErrors -nosplash \
+/opt/st/stm32cubeide_2.2.0/stm32cubeide --launcher.suppressErrors -nosplash \
   -application org.eclipse.cdt.managedbuilder.core.headlessbuild \
   -data /tmp/cubeide-ws -import firmware -build firmware/Debug
 ```

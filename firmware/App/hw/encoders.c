@@ -29,9 +29,27 @@ static float compute_mm_per_count(void)
     return (PI_F * TIRE_DIAMETER_MM) / counts_per_wheel_rev;
 }
 
+/* Force 4x quadrature decoding (count both edges of both channels) and a short input
+ * filter, whatever CubeMX was set to. ENCODER_COUNTS_PER_MOTOR_REV assumes 4x; with
+ * CubeMX's "TI1" mode the timer would count half as many and every distance would be
+ * off by 2x. Must run before the timer channels are enabled. */
+#define ENCODER_INPUT_FILTER 4u /* ICxF = 4: fDTS/2, N = 6 -> ~120 ns at 100 MHz */
+
+static void force_x4_decoding(TIM_HandleTypeDef *htim)
+{
+    TIM_TypeDef *tim = htim->Instance;
+    tim->CCER &= ~(TIM_CCER_CC1E | TIM_CCER_CC2E);
+    tim->SMCR = (tim->SMCR & ~TIM_SMCR_SMS) | TIM_ENCODERMODE_TI12;
+    tim->CCMR1 = (tim->CCMR1 & ~(TIM_CCMR1_IC1F | TIM_CCMR1_IC2F)) |
+                 (ENCODER_INPUT_FILTER << TIM_CCMR1_IC1F_Pos) |
+                 (ENCODER_INPUT_FILTER << TIM_CCMR1_IC2F_Pos);
+}
+
 void encoders_init(void)
 {
     s_mm_per_count = compute_mm_per_count();
+    force_x4_decoding(&ENCODER_L_TIM);
+    force_x4_decoding(&ENCODER_R_TIM);
     HAL_TIM_Encoder_Start(&ENCODER_L_TIM, TIM_CHANNEL_ALL);
     HAL_TIM_Encoder_Start(&ENCODER_R_TIM, TIM_CHANNEL_ALL);
     s_last_l = (uint16_t)__HAL_TIM_GET_COUNTER(&ENCODER_L_TIM);
