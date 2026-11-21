@@ -6,6 +6,17 @@
 #include "config.h"
 #include "hw/pins.h"
 
+void board_safe_outputs(void)
+{
+    HAL_GPIO_WritePin(PIN_IR_EMIT_L_PORT, PIN_IR_EMIT_L_PIN, GPIO_PIN_RESET);
+    HAL_GPIO_WritePin(PIN_IR_EMIT_F_PORT, PIN_IR_EMIT_F_PIN, GPIO_PIN_RESET);
+    HAL_GPIO_WritePin(PIN_IR_EMIT_R_PORT, PIN_IR_EMIT_R_PIN, GPIO_PIN_RESET);
+    __HAL_TIM_SET_COMPARE(&htim4, MOTOR_L_PWM_CHANNEL, 0);
+    __HAL_TIM_SET_COMPARE(&htim4, MOTOR_R_PWM_CHANNEL, 0);
+    HAL_GPIO_WritePin(PIN_MOTOR_L_PH_PORT, PIN_MOTOR_L_PH_PIN, GPIO_PIN_RESET);
+    HAL_GPIO_WritePin(PIN_MOTOR_R_PH_PORT, PIN_MOTOR_R_PH_PIN, GPIO_PIN_RESET);
+}
+
 void board_init(void)
 {
     /* Interrupt priorities (lower number = more urgent). CubeMX should already set

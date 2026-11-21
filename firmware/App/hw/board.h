@@ -9,6 +9,12 @@
 
 #include <stdint.h>
 
+/* Drive every output that can draw power to its safe state: IR emitters PA1-PA3 low,
+ * motor PWM duty 0 (TIM4 CCR1/CCR2) and motor direction pins low. CubeMX's GPIO init
+ * already starts these pins low; this repeats it explicitly. Call it FIRST in
+ * app_init(), before anything that can fail or block. */
+void board_safe_outputs(void);
+
 /* Enable the DWT cycle counter (used for microsecond delays). Call once at start-up. */
 void board_init(void);
 

@@ -107,6 +107,20 @@
 #define IR_FRONT_SENSOR_AHEAD_MM      70.0f  /* front sensor at the nose */
 
 /* ======================================================================== */
+/*  User button (Black Pill KEY on PA0)                                     */
+/* ======================================================================== */
+
+/* Pull resistor the firmware enables on PA0: BUTTON_PULL_NONE / _UP / _DOWN.
+ * TEST_MODE_BUTTON prints the idle level with each setting, which shows whether the
+ * board has its own pull resistor. */
+#define BUTTON_PULL_NONE              0
+#define BUTTON_PULL_UP                1
+#define BUTTON_PULL_DOWN              2
+#define BUTTON_PULL                   BUTTON_PULL_UP
+#define BUTTON_PRESSED_LEVEL          (-1)   /* TODO: 0 or 1, read it with TEST_MODE_BUTTON */
+#define BUTTON_DEBOUNCE_MS            20u
+
+/* ======================================================================== */
 /*  IMU (LSM6DSO)                                                           */
 /* ======================================================================== */
 

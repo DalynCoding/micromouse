@@ -10,6 +10,7 @@
 #include "control/control_loop.h"
 #include "control/motion.h"
 #include "hw/board.h"
+#include "hw/button.h"
 #include "hw/encoders.h"
 #include "hw/imu.h"
 #include "hw/ir_sensors.h"
@@ -336,7 +337,9 @@ static void state_fast_run(void)
 
 void app_init(void)
 {
+    board_safe_outputs(); /* IR emitters off, motors off - before anything else */
     board_init();
+    button_init();
     led_init();
     telemetry_init();
     printf("\nmicromouse start\n");

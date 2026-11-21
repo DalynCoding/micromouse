@@ -46,6 +46,10 @@ extern UART_HandleTypeDef huart1;/* HC-05, PA9 / PA10                          *
 #define PIN_IMU_INT1_PORT     GPIOB
 #define PIN_IMU_INT1_PIN      GPIO_PIN_10
 
+/* User button (Black Pill KEY) */
+#define PIN_BUTTON_PORT       GPIOA
+#define PIN_BUTTON_PIN        GPIO_PIN_0
+
 /* Status LED (active low) */
 #define PIN_LED_PORT          GPIOC
 #define PIN_LED_PIN           GPIO_PIN_13
