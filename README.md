@@ -33,16 +33,20 @@ docs/            setup notes, calibration logs
 
 - Done and tested on the host: maze map, floodfill, planner, the search / fast-run
   logic (unit tests + simulator), velocity profile and PID.
+- Robot assembled; power rails verified on the bench (see *Board bring-up* in
+  `CLAUDE.md`). One DRV8838 is temporarily removed, so only one motor driver is fitted.
 - Written, not yet run on hardware: all drivers, the control loop, motion, the app
   state machine and the hardware test modes.
 - The CubeMX project is in `firmware/`, with the `main.c` hooks and `App/` in the
   build. Its settings match [docs/cubemx-setup.md](docs/cubemx-setup.md) and it
   compiles with 0 errors / 0 warnings.
-- **Needs measuring:** gearbox ratio, tire diameter, start-position offset, motor /
-  encoder / gyro direction signs, IR calibration tables and thresholds, PID gains.
-  All of these are marked `TODO` in `firmware/App/config.h`. The maze program refuses to
-  move until the hardware TODOs are filled in, but the hardware test modes work without
-  them.
+- **Measured:** drivetrain (29.86:1 gearbox, 15 → 56 tooth gears, 31 mm tires: 1338
+  counts per wheel turn, 0.0728 mm per count, ~430 mm/s no-load top speed).
+- **Still to measure:** distance calibration (`DISTANCE_CAL`), start-position offset,
+  motor / encoder / gyro direction signs, KEY button level, IR calibration tables and
+  thresholds, PID gains and feed-forward. All are marked `TODO` in
+  `firmware/App/config.h`. The maze program refuses to start until
+  `MOUSE_BACK_TO_CENTER_MM` is set, but the hardware test modes work without it.
 
 ## Building
 
@@ -132,19 +136,28 @@ when unpaired and slowly (double blink) when connected.
 
 ## First hardware tests (in this order)
 
-Set `TEST_MODE` in `firmware/App/config.h`, build, flash, press reset and watch the
-Bluetooth output. Every test streams results at 10 Hz or less.
+Start with the power check in *Board bring-up* in `CLAUDE.md` (current-limited bench
+supply, rail voltages, idle current). Then set `TEST_MODE` in
+`firmware/App/config.h`, build, flash, press reset and watch the Bluetooth output.
+Every mode first drives the IR emitters (PA1–PA3) low and the motors off. Tests
+stream results at 10 Hz or less. Keep using the bench supply until step 10.
 
 | # | `TEST_MODE` | What to do | Pass when |
 |---|---|---|---|
-| 1 | `TEST_MODE_LED` | Just power it. | LED blinks at 1 Hz; `alive 1`, `alive 2`, … every second; `max_tick` well below 1000 µs; first line says `imu ok (WHO_AM_I 0x6C)`. |
-| 2 | `TEST_MODE_ENCODERS` | Motors are off. Roll the robot forward by hand. | Both counts go **up**. Otherwise flip `ENCODER_LEFT/RIGHT_INVERT`. One wheel turn ≈ 12 × gear ratio × 57/15 counts. |
-| 3 | `TEST_MODE_MOTORS` | **Wheels off the ground.** Runs left fwd/rev, then right fwd/rev at 15 % duty, repeating. | During "LEFT fwd" the left wheels spin forward (else flip `MOTOR_LEFT_INVERT`) and the left count rises. Same for the right. |
-| 4 | `TEST_MODE_IR` | Hold a maze wall at different distances from each sensor. | Raw values rise as the wall gets closer, ambient stays low. Record readings to fill in thresholds and calibration tables. |
-| 5 | `TEST_MODE_GYRO` | Keep still for 1.5 s, then turn the robot 90° left by hand. | Bias is printed; heading reads about **+90** (else flip `IMU_GYRO_Z_INVERT`); drift is small when still. |
-| 6 | `TEST_MODE_MOTION_TURN` / `_FORWARD` | Needs all hardware TODOs filled in. Robot on the floor. | Four right pivots end near 0° error; one cell forward travels 180 mm. Then tune the PID gains. |
+| 1 | *(power check)* | Bench supply 7.4 V, 0.3–0.5 A limit, through the battery plug. | Rails 6.0 / 6.0 / 5.0 / ≈4.7 (Black Pill 5V) / 3.3 V; ≈0.01 A without firmware. |
+| 2 | `TEST_MODE_LED` | Just power it. | LED blinks at 1 Hz; `alive 1`, `alive 2`, … every second; `max_tick` well below 1000 µs; first line says `imu ok (WHO_AM_I 0x6C)`. Supply current ≈0.03–0.06 A. |
+| 3 | `TEST_MODE_BUTTON` | Wait for the idle-level report, then press and release KEY a few times. | Every press and release prints one `PA0 -> …` line and the LED follows the button. Write the level that means "pressed" into `BUTTON_PRESSED_LEVEL`. |
+| 4 | `TEST_MODE_ENCODERS` | Motors are off. **Turn one wheel exactly one revolution forward by hand.** | It should read about **1338 counts** and **1.00 turns**, and forward should be **positive**. Otherwise flip `ENCODER_LEFT/RIGHT_INVERT`. Check both sides. |
+| 5 | `TEST_MODE_MOTORS`, one side | **Wheels off the ground.** Set `MOTOR_TEST_SIDE` to the side whose driver is fitted (U1 = `RIGHT`, U2 = `LEFT`). Runs fwd then rev at `MOTOR_TEST_DUTY` (20 %), 2 s each, repeating. | The wheels spin forward during `fwd`, counts and mm/s stream, and each phase ends with `encoder sign OK`. On `MISMATCH`, flip the flag it names. Note the `ff estimate` for `FWD_FF_PER_MM_S`. |
+| 6 | `TEST_MODE_IR` | Hold a maze wall at different distances from each sensor. | Raw values rise as the wall gets closer, ambient stays low. Record readings to fill in thresholds and calibration tables. |
+| 7 | `TEST_MODE_GYRO` | Keep still for 1.5 s, then turn the robot 90° left by hand. | Bias is printed; heading reads about **+90** (else flip `IMU_GYRO_Z_INVERT`); drift is small when still. |
+| 8 | *(hardware)* | Reinstall or replace the second DRV8838, **checking its orientation** (CLAUDE.md), then repeat the power check. | Rails correct, no rail near 0.8 V. |
+| 9 | `TEST_MODE_MOTORS`, `BOTH` | Wheels off the ground. | Both sides pass as in step 5, and no `WARNING: … encoder moved` (that means swapped cables). |
+| 10 | `TEST_MODE_DIST_CAL` | Robot on a flat floor, mark the start. Set `FWD_FF_PER_MM_S` and raise `MOTOR_MAX_DUTY` first if the test prints warnings. Keep still during the 2 s countdown; it drives `DIST_CAL_CELLS` (5 = 900 mm) at 150 mm/s using encoder distance and gyro heading only. | Prints the distance it thinks it travelled. **Measure the real distance; `DISTANCE_CAL` = real ÷ reported** (multiply the current value if it is not 1.0). Repeat until they agree within a few mm. |
+| 11 | *(power)* | Switch to the LiPo: **check that red lands on the square pad (BT1 pin 1) first.** The board has no reverse-polarity protection. | Same behaviour as on the bench supply. |
 
-Then set `TEST_MODE_NONE` for the full run: reset → 2 s countdown with fast LED blink
+After that: `TEST_MODE_MOTION_TURN` / `_FORWARD` on the floor to tune the PID gains,
+then set `TEST_MODE_NONE` for the full run: reset → 2 s countdown with fast LED blink
 (keep the robot still: gyro calibration) → search → return → save → fast runs.
 A fast-blinking LED (10 Hz) after that means an error; the reason is printed over
 Bluetooth.

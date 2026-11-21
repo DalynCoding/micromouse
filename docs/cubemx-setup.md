@@ -9,11 +9,13 @@ pin muxing, clocks and NVIC settings must come from CubeMX.
 All pins below were checked against the KiCad netlist (`hardware/MicromousePCB`) and
 match the pin map in `CLAUDE.md`.
 
-## Status (checked 2026-11-14)
+## Status (re-checked 2026-11-20, after regeneration)
 
-`firmware.ioc` matches the settings below: every pin matches the pin map, USART1
-interrupt enabled, NVIC priorities SysTick 0 / TIM5 1 / USART1 2, encoders TI1+TI2 with
-filter 4, PC13 starts High, PB10 is a plain input. The clock tree uses PLL /M 12,
+`firmware.ioc` and the generated `main.c` / `stm32f4xx_hal_msp.c` match the settings
+below: every pin matches the pin map, USART1 interrupt enabled, NVIC priorities SysTick
+0 / TIM5 1 / USART1 2, encoders TI1+TI2 with filter 4, PC13 starts High, PB10 is a
+plain input, TIM4 auto-reload preload enabled. `.cproject` still compiles `App/` with
+`../App` on the include path (Debug and Release). The clock tree uses PLL /M 12,
 ×N 96, /P 2 (→ 100 MHz, APB1 50 MHz), a valid alternative to the /25 ×200 values in
 section 3. `board_init()` and `encoders_init()` still force the NVIC priorities and 4x
 encoder decoding at run time as a safety net.
@@ -42,6 +44,7 @@ encoder decoding at run time as a safety net.
 | **USART1** | Asynchronous, **9600** baud, 8 bits, no parity, 1 stop bit, TX + RX on PA9/PA10. NVIC: **USART1 global interrupt enabled** (telemetry uses interrupt-driven TX). |
 | **GPIO outputs** | PA1, PA2, PA3 (IR emitters L/F/R): Output, **initial level Low**, push-pull, no pull. PB12, PB13 (motor PH R/L): Output, Low. PC13 (LED): Output, **initial level High** (LED is active low, so High = off). |
 | **GPIO input** | PB10 (IMU INT1): GPIO_Input, no pull. Not used by the firmware yet. |
+| **PA0** (Black Pill KEY) | Optional: GPIO_Input, label `KEY`. Leaving it unconfigured is fine – `button_init()` sets it up as an input with the pull chosen by `BUTTON_PULL` in `config.h`. Do **not** assign it to TIM2_CH1 / TIM5_CH1 / WKUP. |
 
 User labels are optional: the firmware uses its own pin defines in `App/hw/pins.h`.
 

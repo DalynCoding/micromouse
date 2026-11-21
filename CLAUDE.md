@@ -23,24 +23,42 @@ docs/         notes, calibration logs
 - **MCU:** STM32F411CEU6 on a WeAct-style "Black Pill" clone (sits on male headers).
   25 MHz HSE crystal, run at **100 MHz**. Has an FPU – `float` math is fine.
   Programming: ST-Link V2 over SWD (SWDIO/SWCLK/GND), or USB-C DFU (BOOT0 + NRST).
-  **No usable user button** (the clone has only BOOT0 and NRST). The mouse is started by
-  pressing reset.
+  **User button: KEY on PA0** (besides BOOT0 and NRST). PA0 is unused on the PCB, so KEY
+  can serve as a start or mode button. Which logic level means "pressed" is not known
+  yet – read it with `TEST_MODE_BUTTON` first (`BUTTON_PRESSED_LEVEL` in `config.h`).
+  Until the button is used, the mouse is started by pressing reset.
 - **Drive:** 4-wheel skid steer. One Pololu micro metal gearmotor per side with a Pololu
-  magnetic encoder (12 counts per motor-shaft revolution, both edges of both channels).
-  Each motor shaft has a 15-tooth pinion (module 0.5) driving 57-tooth gears on both
-  wheels on that side. Wheels on each side turn together.
-  - Gearbox ratio: **TODO – confirm from the parts list.**
-  - Tire diameter: **TODO – measure** (≈32 mm expected).
+  magnetic encoder on the motor shaft (12 counts per motor-shaft revolution with 4x
+  decoding: both edges of both channels). Each gearbox output shaft has a 15-tooth
+  pinion (module 0.5) driving **56-tooth** gears on both wheels on that side. Wheels on
+  each side turn together. **Measured drivetrain:**
+  - Gearmotor: Pololu **30:1 HPCB 6 V** micro metal gearmotor, exact ratio **29.86:1**.
+  - Tire diameter: **31 mm**.
+  - Derived: 12 × 29.86 × 56/15 ≈ **1338 counts per wheel turn**, π × 31 / 1338 ≈
+    **0.0728 mm per count**, ≈ **2472 counts per 180 mm cell**. `config.h` derives these
+    at compile time; `DISTANCE_CAL` trims them after `TEST_MODE_DIST_CAL`.
+  - Top speed: Pololu rates the gearbox output at about 1000 RPM at 6 V → 1000 × 15/56 ≈
+    268 wheel RPM → about **430 mm/s no-load**. Real speeds must stay well below that.
   - Wheel axles at y = ±18 mm from the turning centre. Tire centres at x ≈ ±50 mm (track ≈ 100 mm).
   - Because it skid-steers, **encoders over-report rotation during turns.** Use the gyro
     for heading and the encoders for distance.
 - **Motor drivers:** 2 × Pololu DRV8838 carriers in PH/EN mode. EN = PWM (speed),
   PH = direction, SLP pulled up on the carrier (always awake). Logic at 3.3 V.
-  Each motor has its own 6 V regulator (Pololu S9V11E2F6).
+  Each motor has its own 6 V regulator (Pololu S9V11E2F6). U1 = right motor, U2 = left.
+  - **Orientation:** the carrier's underside labels read, by row: GND / VIN VCC /
+    O2 EN / O1 PH / VM SLP. They must match the PCB silkscreen: **VCC on the VCC pad, and
+    SLP and VM at the board's SLP/VM end.** A carrier mounted rotated 180° puts the
+    board's 3.3 V on an OUT pin; it conducts through the chip to a pin sitting on GND
+    and clamps the 3.3 V rail to ≈0.8 V.
 - **Power:** 2S LiPo (7.4 V nominal, 8.4 V full). 5 V from a Pololu S7V8F5 (IR LEDs,
   HC-05, Black Pill 5V pin through a Schottky). 3.3 V from the Black Pill's onboard LDO.
   **There is no battery-voltage measurement in hardware** – firmware cannot detect a low
   battery.
+  - **Battery connector BT1:** pin 1 (the **square pad**) is **+**. **Red must land on
+    the square pad.** JST-PH 2-pin plugs have no standard polarity, so check every
+    battery and pigtail. The board has **no reverse-polarity protection**: a reversed
+    pack destroyed all three Pololu regulators and burned a +8 V trace during bring-up
+    (repaired with new regulators and a wire jumper).
 - **IR wall sensors:** 3 sets – LEFT (looks straight left), FRONT (looks straight ahead),
   RIGHT (looks straight right). Each set is an SFH4545 IR LED switched low-side by a
   PN2222A (≈100 mA through 33 Ω from 5 V) and a TEFT4300 phototransistor into an ADC pin
@@ -76,11 +94,32 @@ docs/         notes, calibration logs
 | HC-05 (MCU TX → HC-05 RXD) | PA9 | USART1_TX |
 | HC-05 (HC-05 TXD → MCU RX) | PA10 | USART1_RX |
 | Status LED | PC13 | GPIO out, active low |
+| User button KEY (Black Pill) | PA0 | GPIO in (pull set in firmware) |
 | Control loop tick | – | TIM5, 1 kHz update interrupt |
 
 Reserved: PA11/PA12 (USB), PA13/PA14 (SWD), PC14/PC15 (32 kHz crystal), PB2 (BOOT1).
-Spare: PA0, PA7, PA8, PB0, PB1, PB14, PB15.
+Spare: PA7, PA8, PB0, PB1, PB14, PB15 (PA0 is the Black Pill KEY button).
 Motor and encoder direction signs are unknown until tested – keep invert flags in `config.h`.
+
+## Board bring-up
+
+1. **First power-up from a current-limited bench supply**, never a LiPo: 7.4 V with a
+   **0.3–0.5 A** limit, fed **through the battery plug** (so the plug and pigtail
+   polarity are tested too).
+2. **Polarity check before using a LiPo:** with a multimeter, confirm that the pack's
+   red lead lands on BT1 pin 1 (square pad) through the plug.
+3. **Expected rail voltages:** 6.0 V and 6.0 V (motor regulators), 5.0 V (S7V8F5),
+   ≈4.7 V on the Black Pill 5V pin (after the Schottky), 3.3 V.
+4. **Expected idle current:** ≈0.01 A with no firmware running; ≈0.03–0.06 A with
+   firmware and the HC-05.
+5. **A rail stuck near 0.8 V means a part is backwards** (see the DRV8838 orientation
+   note). Cut the power at once and inspect before trying again.
+6. Then the firmware test modes in the order in the README.
+
+Bring-up log: 2026-11-20 – rails 6.0 / 6.0 / 5.0 / 3.3 V correct from a 7.4 V bench
+supply, Black Pill power LED on, idle 0.01 A. One DRV8838 carrier is removed (it was
+mounted rotated 180°) until it is reinstalled or replaced, so only one motor driver
+is fitted.
 
 ## Firmware architecture
 
@@ -89,7 +128,7 @@ App/
   config.h            every tunable constant and hardware fact (units in the name)
   app.c/.h            top-level state machine
   hw/                 drivers – the ONLY code that touches HAL or pins
-    motors, encoders, ir_sensors, imu, telemetry, led, storage
+    board, motors, encoders, ir_sensors, imu, telemetry, led, button, storage
   control/            motion
     pid, profile, motion, control_loop
   maze/               pure C – NO HAL, NO hardware includes (also built for the simulator)
