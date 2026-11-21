@@ -62,10 +62,16 @@ docs/         notes, calibration logs
     (repaired with new regulators and a wire jumper).
 - **IR wall sensors:** 3 sets – LEFT (looks straight left), FRONT (looks straight ahead),
   RIGHT (looks straight right). Each set is an SFH4545 IR LED switched low-side by a
-  PN2222A (≈100 mA through 33 Ω from 5 V) and a TEFT4300 phototransistor into an ADC pin
-  (4.7 kΩ to GND, powered from 3.3 V). Side sensors sit ≈40 mm ahead of the turning centre;
-  the front sensor is at the nose (≈70 mm ahead).
-  - **IR LEDs must only ever be pulsed** (≤ ~100 µs on). Never leave an emitter on.
+  2N2222-type NPN (fitted parts are generic "2N2222 / A331" TO-92; the footprint expects
+  PN2222A E-B-C) with **22 Ω from 5 V (≈150 mA pulses)**, and a TEFT4300 phototransistor
+  into an ADC pin (4.7 kΩ to GND, powered from 3.3 V). The KiCad files still say 33 Ω
+  (R2/R5/R8, ≈100 mA); the board was changed to 22 Ω on 2026-11-21. Side sensors sit
+  ≈40 mm ahead of the turning centre; the front sensor is at the nose (≈70 mm ahead).
+  - **IR LEDs must only ever be pulsed** (≤ ~100 µs on). Never leave an emitter on: at
+    22 Ω a stuck emitter puts ≈150 mA through the LED (above its 100 mA DC rating) and
+    ≈0.5 W into the resistor. Do not halt the MCU with the debugger while IR sampling
+    runs (it could stop mid-pulse). Confirm the 150 mA pulse against the SFH4545
+    datasheet's pulse-current rating.
   - Read sequence per sensor: ADC with LED off (ambient) → LED on → wait ~50 µs → ADC →
     LED off → value = on − off.
   - 4.7 kΩ source impedance: use a long ADC sampling time (≥ 84 cycles).
@@ -132,7 +138,7 @@ remove the 10 kΩ bodge when fitting it (the new carrier has its own pull-up).
 2026-11-21 – left motor test passes after `MOTOR_LEFT_INVERT = 1` (≈67 mm/s at 20 % duty,
 wheels up → `FWD_FF_PER_MM_S` ≈ 0.003). IR test: ambient reads, but on−off stays ≈0 on
 all three sensors. Checked OK: PA1–PA3 outputs, ADC 84-cycle sampling, DWT delay (via
-SWD); +5 V at the 33 Ω resistors; SFH4545 orientation (diode test ≈1.1 V); TEFT4300
+SWD); +5 V at the 22 Ω emitter resistors; SFH4545 orientation (diode test ≈1.1 V); TEFT4300
 receivers respond to a TV remote. Transistors are generic "2N2222 / A331" TO-92 (the
 footprint expects PN2222A E-B-C; pinout not yet confirmed). `TEST_MODE_IR_DIAG` added
 (one emitter at a time, 80 µs every 1 ms, prints off/on ADC) – not yet run.
