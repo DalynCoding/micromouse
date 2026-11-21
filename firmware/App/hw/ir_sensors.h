@@ -47,4 +47,13 @@ bool ir_wall_present(ir_id_t id);
 /* Incremented after each full L/F/R cycle; lets the main loop wait for fresh data. */
 uint32_t ir_sensors_cycle_count(void);
 
+/* Diagnostics (TEST_MODE_IR_DIAG only). focus = IR_LEFT/FRONT/RIGHT reads only that
+ * sensor every tick (its emitter pulses every 1 ms); focus < 0 restores round-robin.
+ * settle_us is the emitter-on time before the ADC sample, clamped so the emitter is
+ * never on longer than IR_LED_MAX_ON_US. */
+void ir_sensors_diag(int focus, uint32_t settle_us);
+
+/* Latest emitter-on ADC reading (before ambient subtraction). */
+int16_t ir_sensor_on(ir_id_t id);
+
 #endif /* HW_IR_SENSORS_H */

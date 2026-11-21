@@ -321,6 +321,34 @@ static void test_ir(uint32_t now)
            ir_wall_present(IR_RIGHT) ? 'R' : '-');
 }
 
+/* IR_DIAG: light one emitter at a time (every 1 ms, 80 us on - brighter than the
+ * normal round-robin, still under IR_LED_MAX_ON_US) for 3 s each, and print the
+ * emitter-off and emitter-on ADC readings. Look at the lit LED with a phone's front
+ * camera; hold a hand ~3 cm in front of that sensor. */
+#define IR_DIAG_SETTLE_US  80u
+#define IR_DIAG_HOLD_MS    3000u
+
+static void test_ir_diag(uint32_t now)
+{
+    static const char *const names[IR_COUNT] = { "LEFT", "FRONT", "RIGHT" };
+    static int focus = -1;
+    static uint32_t since_ms;
+
+    if (focus < 0 || (now - since_ms) >= IR_DIAG_HOLD_MS) {
+        focus = (focus + 1) % IR_COUNT;
+        since_ms = now;
+        ir_sensors_diag(focus, IR_DIAG_SETTLE_US);
+        printf("--- %s emitter pulsing (80 us every 1 ms) - check it on camera\n",
+               names[focus]);
+        return;
+    }
+    if (print_due(now, 200u)) {
+        ir_id_t id = (ir_id_t)focus;
+        printf("%-5s off %4d  on %4d  diff %4d\n", names[focus], ir_sensor_ambient(id),
+               ir_sensor_on(id), ir_sensor_raw(id));
+    }
+}
+
 static void test_gyro(uint32_t now)
 {
     if (!imu_ok()) {
@@ -537,6 +565,7 @@ void hw_test_run(void)
     case TEST_MODE_MOTION_FORWARD: test_motion_forward(now); break;
     case TEST_MODE_MOTION_TURN:    test_motion_turn(now);    break;
     case TEST_MODE_DIST_CAL:       test_dist_cal(now);       break;
+    case TEST_MODE_IR_DIAG:        test_ir_diag(now);        break;
     default:                                                 break;
     }
 }

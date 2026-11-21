@@ -34,7 +34,11 @@ docs/            setup notes, calibration logs
 - Done and tested on the host: maze map, floodfill, planner, the search / fast-run
   logic (unit tests + simulator), velocity profile and PID.
 - Robot assembled; power rails verified on the bench (see *Board bring-up* in
-  `CLAUDE.md`). One DRV8838 is temporarily removed, so only one motor driver is fitted.
+  `CLAUDE.md`). **On hold for parts:** U1 (right motor driver) is dead and the Black
+  Pill has a partial short on its 5V line; both are being replaced (details in the
+  bring-up log in `CLAUDE.md`).
+- Hardware tests passed so far: LED/Bluetooth, KEY button, both encoders, left motor.
+  IR sensors read ≈0 on all three (under investigation, `TEST_MODE_IR_DIAG`).
 - Written, not yet run on hardware: all drivers, the control loop, motion, the app
   state machine and the hardware test modes.
 - The CubeMX project is in `firmware/`, with the `main.c` hooks and `App/` in the
@@ -43,7 +47,7 @@ docs/            setup notes, calibration logs
 - **Measured:** drivetrain (29.86:1 gearbox, 15 → 56 tooth gears, 31 mm tires: 1338
   counts per wheel turn, 0.0728 mm per count, ~430 mm/s no-load top speed).
 - **Still to measure:** distance calibration (`DISTANCE_CAL`), start-position offset,
-  motor / encoder / gyro direction signs, KEY button level, IR calibration tables and
+  right motor direction sign, gyro direction sign, IR calibration tables and
   thresholds, PID gains and feed-forward. All are marked `TODO` in
   `firmware/App/config.h`. The maze program refuses to start until
   `MOUSE_BACK_TO_CENTER_MM` is set, but the hardware test modes work without it.

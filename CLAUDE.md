@@ -24,9 +24,10 @@ docs/         notes, calibration logs
   25 MHz HSE crystal, run at **100 MHz**. Has an FPU – `float` math is fine.
   Programming: ST-Link V2 over SWD (SWDIO/SWCLK/GND), or USB-C DFU (BOOT0 + NRST).
   **User button: KEY on PA0** (besides BOOT0 and NRST). PA0 is unused on the PCB, so KEY
-  can serve as a start or mode button. Which logic level means "pressed" is not known
-  yet – read it with `TEST_MODE_BUTTON` first (`BUTTON_PRESSED_LEVEL` in `config.h`).
-  Until the button is used, the mouse is started by pressing reset.
+  can serve as a start or mode button. **Measured (2026-11-21): KEY shorts PA0 to GND,
+  no pull resistor on the board → internal pull-up, pressed = 0** (`BUTTON_PULL_UP`,
+  `BUTTON_PRESSED_LEVEL 0` in `config.h`). Until the button is used, the mouse is
+  started by pressing reset.
 - **Drive:** 4-wheel skid steer. One Pololu micro metal gearmotor per side with a Pololu
   magnetic encoder on the motor shaft (12 counts per motor-shaft revolution with 4x
   decoding: both edges of both channels). Each gearbox output shaft has a 15-tooth
@@ -120,6 +121,36 @@ Bring-up log: 2026-11-20 – rails 6.0 / 6.0 / 5.0 / 3.3 V correct from a 7.4 V 
 supply, Black Pill power LED on, idle 0.01 A. One DRV8838 carrier is removed (it was
 mounted rotated 180°) until it is reinstalled or replaced, so only one motor driver
 is fitted.
+2026-11-21 – both DRV8838 carriers fitted. Firmware runs (LED, button and encoder tests
+pass; KEY pressed = 0; right encoder inverted). PC13 toggles but the onboard LED does
+not visibly blink – check the Black Pill LED with a meter on C13.
+2026-11-21 – **U1 (right motor driver) is dead**, damaged by the earlier 180° mounting.
+SLP read 0 V (carrier pull-up open; SLP–VCC open circuit, SLP–GND open). A 10 kΩ
+SLP→VCC resistor brought SLP to 3.3 V, and the MCU drives PB6 (20 % PWM) and PB12
+correctly (checked via SWD), but OUT1–OUT2 stays at 0 V. Replacement carrier ordered;
+remove the 10 kΩ bodge when fitting it (the new carrier has its own pull-up).
+2026-11-21 – left motor test passes after `MOTOR_LEFT_INVERT = 1` (≈67 mm/s at 20 % duty,
+wheels up → `FWD_FF_PER_MM_S` ≈ 0.003). IR test: ambient reads, but on−off stays ≈0 on
+all three sensors. Checked OK: PA1–PA3 outputs, ADC 84-cycle sampling, DWT delay (via
+SWD); +5 V at the 33 Ω resistors; SFH4545 orientation (diode test ≈1.1 V); TEFT4300
+receivers respond to a TV remote. Transistors are generic "2N2222 / A331" TO-92 (the
+footprint expects PN2222A E-B-C; pinout not yet confirmed). `TEST_MODE_IR_DIAG` added
+(one emitter at a time, 80 µs every 1 ms, prints off/on ADC) – not yet run.
+2026-11-21 – **Black Pill damaged: partial short on its 5V line.** First noticed when a
+LiPo was plugged in (hot-plugged, no switch): the Black Pill got hot. On the bench supply
+the board drew 0.17 A (0.14 A without the HC-05; expected ≈0.01–0.05 A), 3.3 V sagged to
+3.05 V, the area by the USB-C connector got very hot, and holding NRST did not change it
+(hardware, not firmware). Removing U1 did not change it. A brown scorch mark sits on the
+Black Pill next to its 5V pin by the USB-C. Power off: 5V–GND ≈30 Ω, 3V3–GND ≈167 Ω
+(probably the same leak seen backwards through the LDO). Flash erased via SWD.
+Likely causes, not confirmed: LiPo hot-plug transient (C1 100 µF on +8V softens it),
+latent damage from the 2026-11-20 3.3 V clamp event (the LDO by the USB-C drove into a
+near-short), or heat-gun exposure while shrinking IR tubing. U1 is not on the 5V net,
+so it could not feed this spot directly. Plan: replace the Black Pill (fit female header
+sockets), and **check that the S7V8F5 output is 5.0 V before fitting the new one**.
+Lessons: power off before plugging anything (HC-05, battery); add a power switch;
+measure supply current at every test step; next PCB revision: reverse-polarity
+protection and a power switch.
 
 ## Firmware architecture
 

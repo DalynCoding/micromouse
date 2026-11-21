@@ -31,8 +31,9 @@
 #define TEST_MODE_MOTION_TURN     7  /* four right pivots in place (needs tuning)      */
 #define TEST_MODE_BUTTON          8  /* print the PA0 KEY level whenever it changes    */
 #define TEST_MODE_DIST_CAL        9  /* drive DIST_CAL_CELLS straight, print distance  */
+#define TEST_MODE_IR_DIAG        10  /* one emitter at a time, brighter, on/off ADC    */
 
-#define TEST_MODE                 TEST_MODE_LED
+#define TEST_MODE                 TEST_MODE_IR_DIAG
 
 /* TEST_MODE_MOTORS: which side to drive. Only one DRV8838 is fitted during bring-up:
  * U1 drives the RIGHT motor, U2 the LEFT. An unfitted side is harmless (it just
@@ -40,7 +41,7 @@
 #define MOTOR_TEST_SIDE_LEFT      1
 #define MOTOR_TEST_SIDE_RIGHT     2
 #define MOTOR_TEST_SIDE_BOTH      3
-#define MOTOR_TEST_SIDE           MOTOR_TEST_SIDE_BOTH  /* set to the fitted side */
+#define MOTOR_TEST_SIDE           MOTOR_TEST_SIDE_LEFT  /* set to the fitted side */
 
 /* TEST_MODE_DIST_CAL: straight run on encoder distance + gyro heading only (no walls).
  * Needs both drivers. See DISTANCE_CAL for what to do with the result. */
@@ -120,10 +121,10 @@
 /* Direction sign fixes. Find the right values with TEST_MODE_MOTORS and
  * TEST_MODE_ENCODERS: "forward" must make the robot drive forward and must make both
  * encoder counts increase. */
-#define MOTOR_LEFT_INVERT             0      /* TODO: set after motor test */
+#define MOTOR_LEFT_INVERT             1      /* measured 2026-11-21: ran backward */
 #define MOTOR_RIGHT_INVERT            0      /* TODO: set after motor test */
-#define ENCODER_LEFT_INVERT           0      /* TODO: set after encoder test */
-#define ENCODER_RIGHT_INVERT          0      /* TODO: set after encoder test */
+#define ENCODER_LEFT_INVERT           0      /* measured 2026-11-21: forward = positive */
+#define ENCODER_RIGHT_INVERT          1      /* measured 2026-11-21: read negative forward */
 
 /* ======================================================================== */
 /*  Motors (DRV8838, PH/EN mode)                                            */
@@ -164,7 +165,7 @@
 #define BUTTON_PULL_UP                1
 #define BUTTON_PULL_DOWN              2
 #define BUTTON_PULL                   BUTTON_PULL_UP
-#define BUTTON_PRESSED_LEVEL          (-1)   /* TODO: 0 or 1, read it with TEST_MODE_BUTTON */
+#define BUTTON_PRESSED_LEVEL          0      /* measured: KEY shorts PA0 to GND (2026-11-21) */
 #define BUTTON_DEBOUNCE_MS            20u
 
 /* ======================================================================== */
@@ -207,7 +208,7 @@
 #define FWD_KP_PER_MM                 0.004f
 #define FWD_KI_PER_MM_S               0.0f
 #define FWD_KD_PER_MM_S               0.0001f
-#define FWD_FF_PER_MM_S               0.0f    /* TODO: velocity feed-forward, measure */
+#define FWD_FF_PER_MM_S               0.003f  /* measured 2026-11-21: left side, wheels up, 20 % duty -> 67 mm/s (0.00297). TODO recheck on the floor and with the right side */
 
 /* Rotation (heading) PID: output is duty difference. TODO tune. */
 #define ROT_KP_PER_DEG                0.006f

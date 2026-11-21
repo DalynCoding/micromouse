@@ -53,6 +53,9 @@ static const ir_hw_t k_hw[IR_COUNT] = {
 
 static volatile int16_t s_raw[IR_COUNT];
 static volatile int16_t s_ambient[IR_COUNT];
+static volatile int16_t s_on[IR_COUNT];
+static volatile int8_t s_focus = -1;
+static volatile uint32_t s_settle_us = IR_LED_SETTLE_US;
 static volatile uint32_t s_cycles;
 static uint8_t s_next;
 
@@ -96,17 +99,21 @@ void ir_sensors_init(void)
 
 void ir_sensors_update(void)
 {
+    if (s_focus >= 0) {
+        s_next = (uint8_t)s_focus;
+    }
     const ir_hw_t *hw = &k_hw[s_next];
 
     uint16_t off = adc_read(hw->adc_channel);
     HAL_GPIO_WritePin(hw->port, hw->pin, GPIO_PIN_SET);
-    board_delay_us(IR_LED_SETTLE_US);
+    board_delay_us(s_settle_us);
     uint16_t on = adc_read(hw->adc_channel);
     HAL_GPIO_WritePin(hw->port, hw->pin, GPIO_PIN_RESET);
 
     int32_t diff = (int32_t)on - (int32_t)off;
     s_raw[s_next] = (int16_t)(diff > 0 ? diff : 0);
     s_ambient[s_next] = (int16_t)off;
+    s_on[s_next] = (int16_t)on;
 
     s_next++;
     if (s_next >= IR_COUNT) {
@@ -117,6 +124,15 @@ void ir_sensors_update(void)
 
 int16_t ir_sensor_raw(ir_id_t id)     { return (id < IR_COUNT) ? s_raw[id] : 0; }
 int16_t ir_sensor_ambient(ir_id_t id) { return (id < IR_COUNT) ? s_ambient[id] : 0; }
+int16_t ir_sensor_on(ir_id_t id)      { return (id < IR_COUNT) ? s_on[id] : 0; }
+
+void ir_sensors_diag(int focus, uint32_t settle_us)
+{
+    /* leave room for the ~4 us ADC conversion inside the on-time */
+    const uint32_t max_settle = IR_LED_MAX_ON_US - 10u;
+    s_settle_us = (settle_us > max_settle) ? max_settle : settle_us;
+    s_focus = (focus >= 0 && focus < IR_COUNT) ? (int8_t)focus : (int8_t)-1;
+}
 uint32_t ir_sensors_cycle_count(void) { return s_cycles; }
 
 static float interpolate(const ir_cal_point_t *t, int n, int16_t raw)
