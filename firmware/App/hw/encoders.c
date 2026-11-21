@@ -6,8 +6,6 @@
 #include "config.h"
 #include "hw/pins.h"
 
-#define PI_F 3.14159265f
-
 /* Speed low-pass: new = old + alpha * (raw - old). 0.1 at 1 kHz = ~16 Hz corner. */
 #define SPEED_FILTER_ALPHA 0.1f
 
@@ -17,20 +15,9 @@ static volatile int32_t s_total_l;
 static volatile int32_t s_total_r;
 static volatile float s_speed_l;
 static volatile float s_speed_r;
-static float s_mm_per_count;
-
-static float compute_mm_per_count(void)
-{
-    float counts_per_wheel_rev = ENCODER_COUNTS_PER_MOTOR_REV * MOTOR_GEARBOX_RATIO *
-                                 (WHEEL_GEAR_TEETH / PINION_TEETH);
-    if (counts_per_wheel_rev <= 0.0f || TIRE_DIAMETER_MM <= 0.0f) {
-        return 0.0f; /* TODO constants not filled in yet */
-    }
-    return (PI_F * TIRE_DIAMETER_MM) / counts_per_wheel_rev;
-}
 
 /* Force 4x quadrature decoding (count both edges of both channels) and a short input
- * filter, whatever CubeMX was set to. ENCODER_COUNTS_PER_MOTOR_REV assumes 4x; with
+ * filter, whatever CubeMX was set to. ENCODER_CPR assumes 4x; with
  * CubeMX's "TI1" mode the timer would count half as many and every distance would be
  * off by 2x. Must run before the timer channels are enabled. */
 #define ENCODER_INPUT_FILTER 4u /* ICxF = 4: fDTS/2, N = 6 -> ~120 ns at 100 MHz */
@@ -47,7 +34,6 @@ static void force_x4_decoding(TIM_HandleTypeDef *htim)
 
 void encoders_init(void)
 {
-    s_mm_per_count = compute_mm_per_count();
     force_x4_decoding(&ENCODER_L_TIM);
     force_x4_decoding(&ENCODER_R_TIM);
     HAL_TIM_Encoder_Start(&ENCODER_L_TIM, TIM_CHANNEL_ALL);
@@ -79,8 +65,8 @@ void encoders_update(void)
     s_total_l += dl;
     s_total_r += dr;
 
-    float raw_l = (float)dl * s_mm_per_count * (float)CONTROL_LOOP_HZ;
-    float raw_r = (float)dr * s_mm_per_count * (float)CONTROL_LOOP_HZ;
+    float raw_l = (float)dl * (MM_PER_COUNT * (float)CONTROL_LOOP_HZ);
+    float raw_r = (float)dr * (MM_PER_COUNT * (float)CONTROL_LOOP_HZ);
     s_speed_l += SPEED_FILTER_ALPHA * (raw_l - s_speed_l);
     s_speed_r += SPEED_FILTER_ALPHA * (raw_r - s_speed_r);
 }
@@ -88,8 +74,8 @@ void encoders_update(void)
 int32_t encoders_left_counts(void)  { return s_total_l; }
 int32_t encoders_right_counts(void) { return s_total_r; }
 
-float encoders_left_mm(void)  { return (float)s_total_l * s_mm_per_count; }
-float encoders_right_mm(void) { return (float)s_total_r * s_mm_per_count; }
+float encoders_left_mm(void)  { return (float)s_total_l * MM_PER_COUNT; }
+float encoders_right_mm(void) { return (float)s_total_r * MM_PER_COUNT; }
 float encoders_distance_mm(void)
 {
     return 0.5f * (encoders_left_mm() + encoders_right_mm());
@@ -99,5 +85,5 @@ float encoders_left_speed_mm_s(void)  { return s_speed_l; }
 float encoders_right_speed_mm_s(void) { return s_speed_r; }
 float encoders_speed_mm_s(void)       { return 0.5f * (s_speed_l + s_speed_r); }
 
-float encoders_mm_per_count(void) { return s_mm_per_count; }
-bool encoders_calibrated(void)    { return s_mm_per_count > 0.0f; }
+float encoders_left_turns(void)  { return (float)s_total_l / COUNTS_PER_WHEEL_REV; }
+float encoders_right_turns(void) { return (float)s_total_r / COUNTS_PER_WHEEL_REV; }

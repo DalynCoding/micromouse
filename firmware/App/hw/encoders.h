@@ -6,9 +6,8 @@
  * counters, accumulates signed 32-bit totals (16-bit wrap handled), and updates a
  * low-pass filtered speed.
  *
- * mm per count = pi * TIRE_DIAMETER_MM / (12 * MOTOR_GEARBOX_RATIO * 57/15).
- * Until the TODO constants in config.h are filled in, mm values read 0 and
- * encoders_calibrated() returns false. Raw counts always work.
+ * mm per count = MM_PER_COUNT from config.h (derived from the drive-train constants
+ * and DISTANCE_CAL): 1337.7 counts per wheel turn, 0.0728 mm per count.
  *
  * Skid steer: encoders over-report rotation in turns. Use them for distance only.
  */
@@ -38,8 +37,8 @@ float encoders_left_speed_mm_s(void);
 float encoders_right_speed_mm_s(void);
 float encoders_speed_mm_s(void);
 
-/* mm per encoder count (0 until the drive-train TODOs in config.h are set). */
-float encoders_mm_per_count(void);
-bool encoders_calibrated(void);
+/* Wheel revolutions since init (counts / COUNTS_PER_WHEEL_REV). */
+float encoders_left_turns(void);
+float encoders_right_turns(void);
 
 #endif /* HW_ENCODERS_H */

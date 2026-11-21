@@ -15,6 +15,7 @@
 #include "control/control_loop.h"
 #include "control/motion.h"
 #include "hw/board.h"
+#include "hw/button.h"
 #include "hw/encoders.h"
 #include "hw/imu.h"
 #include "hw/ir_sensors.h"
@@ -28,16 +29,30 @@ static uint32_t s_counter;
 static int s_phase = -1;
 static bool s_done;
 
-/* "-12.3" style formatting of a float with one decimal, no float printf needed. */
-static const char *f1(char *buf, int n, float v)
+/* Format v with `decimals` (0..5) digits after the point, no float printf needed. */
+static const char *fmt(char *buf, int n, float v, int decimals)
 {
-    long t = (long)(v * 10.0f + (v >= 0.0f ? 0.5f : -0.5f));
+    long scale = 1;
+    for (int i = 0; i < decimals; i++) {
+        scale *= 10;
+    }
+    long t = (long)(v * (float)scale + (v >= 0.0f ? 0.5f : -0.5f));
     const char *sign = (t < 0) ? "-" : "";
     if (t < 0) {
         t = -t;
     }
-    snprintf(buf, (size_t)n, "%s%ld.%ld", sign, t / 10, t % 10);
+    if (decimals == 0) {
+        snprintf(buf, (size_t)n, "%s%ld", sign, t);
+    } else {
+        snprintf(buf, (size_t)n, "%s%ld.%0*ld", sign, t / scale, decimals, t % scale);
+    }
     return buf;
+}
+
+/* One decimal, the common case. */
+static const char *f1(char *buf, int n, float v)
+{
+    return fmt(buf, n, v, 1);
 }
 
 static bool print_due(uint32_t now, uint32_t interval_ms)
@@ -59,6 +74,18 @@ static void print_fault_once(void)
     }
 }
 
+/* Busy-wait in the main loop while keeping the control heartbeat and LED going. */
+static void hold_ms(uint32_t ms)
+{
+    uint32_t t0 = board_millis();
+    while ((board_millis() - t0) < ms) {
+        control_heartbeat();
+        led_update(board_millis());
+    }
+}
+
+/* ------------------------------------------------------------------------ */
+/* LED                                                                       */
 /* ------------------------------------------------------------------------ */
 
 static void test_led(uint32_t now)
@@ -71,65 +98,215 @@ static void test_led(uint32_t now)
     }
 }
 
+/* ------------------------------------------------------------------------ */
+/* BUTTON: print the PA0 KEY level whenever it changes (debounced)          */
+/* ------------------------------------------------------------------------ */
+
+static const char *pull_name(int pull)
+{
+    return (pull == BUTTON_PULL_UP) ? "pull-up" : (pull == BUTTON_PULL_DOWN) ? "pull-down"
+                                                                             : "no pull";
+}
+
+static void test_button(uint32_t now)
+{
+    static uint8_t idle_level;     /* level at start (button assumed released) */
+    static uint8_t stable_level;   /* last reported (debounced) level */
+    static uint8_t last_raw;
+    static uint32_t raw_since_ms;  /* when last_raw was first seen */
+    static uint32_t stable_since_ms;
+
+    if (s_phase == -1) {
+        uint8_t up = button_probe_level(BUTTON_PULL_UP);
+        uint8_t down = button_probe_level(BUTTON_PULL_DOWN);
+        uint8_t none = button_probe_level(BUTTON_PULL_NONE);
+        printf("button test (KEY on PA0) - do not press yet\n");
+        printf("idle level: pull-up %u  pull-down %u  no pull %u\n", up, down, none);
+        if (up == 1u && down == 0u) {
+            printf("-> no pull resistor on the board; the internal pull sets the idle level\n");
+        } else if (up == 1u && down == 1u) {
+            printf("-> board has a pull-UP (or KEY is held): pressed is probably 0\n");
+        } else if (up == 0u && down == 0u) {
+            printf("-> board has a pull-DOWN (or KEY is held): pressed is probably 1\n");
+        } else {
+            printf("-> unexpected (follows the opposite pull) - check PA0\n");
+        }
+        idle_level = button_level();
+        stable_level = idle_level;
+        last_raw = idle_level;
+        raw_since_ms = now;
+        stable_since_ms = now;
+        printf("using %s, idle level %u. Press and release KEY.\n",
+               pull_name(BUTTON_PULL), idle_level);
+        printf("LED on = level differs from idle\n");
+        led_set_pattern(LED_PATTERN_OFF);
+        s_phase = 0;
+        return;
+    }
+
+    uint8_t raw = button_level();
+    if (raw != last_raw) {
+        last_raw = raw;
+        raw_since_ms = now;
+    }
+    if (raw != stable_level && (now - raw_since_ms) >= BUTTON_DEBOUNCE_MS) {
+        printf("PA0 -> %u (%s)  was %u for %lu ms%s\n", raw, raw ? "high" : "low",
+               stable_level, (unsigned long)(now - stable_since_ms),
+               (raw != idle_level) ? "  <- pressed?" : "");
+        stable_level = raw;
+        stable_since_ms = now;
+        led_set_pattern((raw != idle_level) ? LED_PATTERN_ON : LED_PATTERN_OFF);
+    }
+}
+
+/* ------------------------------------------------------------------------ */
+/* ENCODERS: counts, mm and wheel turns for each side                       */
+/* ------------------------------------------------------------------------ */
+
 static void test_encoders(uint32_t now)
 {
+    if (s_phase == -1) {
+        char a[16];
+        printf("encoder test: turn one wheel exactly 1 rev by hand forward\n");
+        printf("expect ~%s counts, 1.00 turns, positive\n",
+               fmt(a, sizeof a, COUNTS_PER_WHEEL_REV, 0));
+        s_phase = 0;
+    }
     if (!print_due(now, TEST_PRINT_INTERVAL_MS)) {
         return;
     }
-    char a[16], b[16];
-    printf("enc L %ld R %ld", (long)encoders_left_counts(), (long)encoders_right_counts());
-    if (encoders_calibrated()) {
-        printf("  mm L %s R %s", f1(a, sizeof a, encoders_left_mm()),
-               f1(b, sizeof b, encoders_right_mm()));
-    }
-    printf("\n");
+    char a[16], b[16], c[16], d[16];
+    printf("L %ld c %s mm %s t   R %ld c %s mm %s t\n",
+           (long)encoders_left_counts(), f1(a, sizeof a, encoders_left_mm()),
+           fmt(b, sizeof b, encoders_left_turns(), 2),
+           (long)encoders_right_counts(), f1(c, sizeof c, encoders_right_mm()),
+           fmt(d, sizeof d, encoders_right_turns(), 2));
 }
 
-/* Motor test phases: 1.5 s each */
-#define MOTOR_PHASE_MS 1500u
-static const struct {
+/* ------------------------------------------------------------------------ */
+/* MOTORS: one or both sides, fwd then rev, with encoder sign check          */
+/* ------------------------------------------------------------------------ */
+
+#define MOTOR_DRIVE_MS     2000u
+#define MOTOR_STOP_MS      1000u
+#define MOTOR_START_MS     3000u
+#define MOTOR_MIN_COUNTS   100   /* less than this in a drive phase = "no movement" */
+
+typedef struct {
     const char *name;
-    float left;
-    float right;
-} k_motor_phases[] = {
-    { "LEFT fwd",  MOTOR_TEST_DUTY, 0.0f },
-    { "stop",      0.0f, 0.0f },
-    { "LEFT rev",  -MOTOR_TEST_DUTY, 0.0f },
-    { "stop",      0.0f, 0.0f },
-    { "RIGHT fwd", 0.0f, MOTOR_TEST_DUTY },
-    { "stop",      0.0f, 0.0f },
-    { "RIGHT rev", 0.0f, -MOTOR_TEST_DUTY },
-    { "stop",      0.0f, 0.0f },
+    int side;      /* MOTOR_TEST_SIDE_LEFT / _RIGHT, 0 = stop */
+    float duty;    /* signed */
+    uint32_t ms;
+} motor_phase_t;
+
+#define DRIVE(side, name, d) { name, side, d, MOTOR_DRIVE_MS }, { "stop", 0, 0.0f, MOTOR_STOP_MS }
+static const motor_phase_t k_motor_phases[] = {
+#if MOTOR_TEST_SIDE & MOTOR_TEST_SIDE_LEFT
+    DRIVE(MOTOR_TEST_SIDE_LEFT, "LEFT fwd", MOTOR_TEST_DUTY),
+    DRIVE(MOTOR_TEST_SIDE_LEFT, "LEFT rev", -MOTOR_TEST_DUTY),
+#endif
+#if MOTOR_TEST_SIDE & MOTOR_TEST_SIDE_RIGHT
+    DRIVE(MOTOR_TEST_SIDE_RIGHT, "RIGHT fwd", MOTOR_TEST_DUTY),
+    DRIVE(MOTOR_TEST_SIDE_RIGHT, "RIGHT rev", -MOTOR_TEST_DUTY),
+#endif
 };
+#undef DRIVE
 #define MOTOR_PHASE_COUNT ((int)(sizeof(k_motor_phases) / sizeof(k_motor_phases[0])))
+
+static int32_t s_phase_start_l;
+static int32_t s_phase_start_r;
+static uint32_t s_phase_start_ms;
+
+static void motor_phase_verdict(const motor_phase_t *p)
+{
+    bool left = (p->side == MOTOR_TEST_SIDE_LEFT);
+    const char *side = left ? "LEFT" : "RIGHT";
+    const char *other = left ? "RIGHT" : "LEFT";
+    int32_t dl = encoders_left_counts() - s_phase_start_l;
+    int32_t dr = encoders_right_counts() - s_phase_start_r;
+    int32_t moved = left ? dl : dr;
+    int32_t other_moved = left ? dr : dl;
+    float speed = left ? encoders_left_speed_mm_s() : encoders_right_speed_mm_s();
+    char a[16], b[16];
+
+    printf("%s done: %ld counts, %s mm/s at the end\n", p->name, (long)moved,
+           f1(a, sizeof a, speed));
+    if (moved > -MOTOR_MIN_COUNTS && moved < MOTOR_MIN_COUNTS) {
+        printf("  NO MOVEMENT on %s encoder: driver not fitted? wiring? or raise "
+               "MOTOR_TEST_DUTY\n", side);
+    } else if ((moved > 0) == (p->duty > 0.0f)) {
+        printf("  encoder sign OK (matches command). Check the wheels spun %s.\n",
+               p->duty > 0.0f ? "FORWARD" : "BACKWARD");
+        float mag = speed < 0.0f ? -speed : speed;
+        if (p->duty > 0.0f && mag > 1.0f) {
+            printf("  ff estimate = duty/speed = %s per mm/s (FWD_FF_PER_MM_S)\n",
+                   fmt(b, sizeof b, p->duty / mag, 5));
+        }
+    } else {
+        printf("  encoder sign MISMATCH. Wheels spun the commanded way -> flip "
+               "ENCODER_%s_INVERT; wheels spun the other way -> flip MOTOR_%s_INVERT\n",
+               side, side);
+    }
+    if (other_moved > MOTOR_MIN_COUNTS || other_moved < -MOTOR_MIN_COUNTS) {
+        printf("  WARNING: %s encoder moved %ld counts - motor or encoder cables "
+               "swapped between sides?\n", other, (long)other_moved);
+    }
+}
 
 static void test_motors(uint32_t now)
 {
+    static int idx = -1;
     uint32_t t = now - s_t0_ms;
-    if (t < 3000u) {
-        if (s_phase != -2) {
-            s_phase = -2;
-            printf("motor test in 3 s - LIFT THE WHEELS OFF THE GROUND\n");
-        }
+
+    if (s_phase == -1) {
+        char a[16];
+        printf("motor test (side %s) in 3 s - LIFT THE WHEELS OFF THE GROUND\n",
+               MOTOR_TEST_SIDE == MOTOR_TEST_SIDE_LEFT    ? "LEFT"
+               : MOTOR_TEST_SIDE == MOTOR_TEST_SIDE_RIGHT ? "RIGHT"
+                                                          : "BOTH");
+        printf("duty %ld %%, expect ~%s mm/s no-load\n", (long)(MOTOR_TEST_DUTY * 100.0f),
+               fmt(a, sizeof a, MOTOR_TEST_DUTY * MOTOR_NO_LOAD_SPEED_MM_S, 0));
+        s_phase = 0;
+    }
+    if (t < MOTOR_START_MS) {
         return;
     }
     if (control_faulted()) {
         print_fault_once();
         return;
     }
-    int phase = (int)(((t - 3000u) / MOTOR_PHASE_MS) % (uint32_t)MOTOR_PHASE_COUNT);
-    if (phase != s_phase) {
-        if (s_phase >= 0) {
-            printf("  end: enc L %ld R %ld\n", (long)encoders_left_counts(),
-                   (long)encoders_right_counts());
+
+    if (idx < 0 || (now - s_phase_start_ms) >= k_motor_phases[idx].ms) {
+        if (idx >= 0 && k_motor_phases[idx].side != 0) {
+            control_set_raw(0.0f, 0.0f);
+            motor_phase_verdict(&k_motor_phases[idx]);
         }
-        s_phase = phase;
-        control_set_raw(k_motor_phases[phase].left, k_motor_phases[phase].right);
+        idx = (idx + 1) % MOTOR_PHASE_COUNT;
+        const motor_phase_t *p = &k_motor_phases[idx];
+        s_phase_start_ms = now;
+        s_phase_start_l = encoders_left_counts();
+        s_phase_start_r = encoders_right_counts();
+        float l = (p->side == MOTOR_TEST_SIDE_LEFT) ? p->duty : 0.0f;
+        float r = (p->side == MOTOR_TEST_SIDE_RIGHT) ? p->duty : 0.0f;
+        control_set_raw(l, r);
         control_set_mode(CONTROL_MODE_RAW);
-        printf("%s  (enc L %ld R %ld)\n", k_motor_phases[phase].name,
-               (long)encoders_left_counts(), (long)encoders_right_counts());
+        if (p->side != 0) {
+            printf("%s\n", p->name);
+        }
+        return;
+    }
+
+    if (k_motor_phases[idx].side != 0 && print_due(now, TEST_PRINT_INTERVAL_MS)) {
+        char a[16], b[16];
+        printf("  enc L %ld R %ld  v L %s R %s mm/s\n", (long)encoders_left_counts(),
+               (long)encoders_right_counts(), f1(a, sizeof a, encoders_left_speed_mm_s()),
+               f1(b, sizeof b, encoders_right_speed_mm_s()));
     }
 }
+
+/* ------------------------------------------------------------------------ */
+/* IR, GYRO                                                                  */
+/* ------------------------------------------------------------------------ */
 
 static void test_ir(uint32_t now)
 {
@@ -175,14 +352,39 @@ static void test_gyro(uint32_t now)
     }
 }
 
+/* ------------------------------------------------------------------------ */
+/* Closed-loop motion tests                                                  */
+/* ------------------------------------------------------------------------ */
+
+/* Warn (once, before moving) about settings that make a straight move at `speed`
+ * fail: the duty clamp leaves no headroom, or the forward PID has no feed-forward
+ * and its steady lag would exceed the tracking-error abort. */
+static void warn_forward_speed(float speed_mm_s)
+{
+    char a[16];
+    float duty_needed = speed_mm_s / MOTOR_NO_LOAD_SPEED_MM_S; /* no-load minimum */
+    if (duty_needed > 0.8f * MOTOR_MAX_DUTY) {
+        printf("WARNING: %s mm/s needs > %ld %% duty, MOTOR_MAX_DUTY is %ld %%: "
+               "raise it or the move will stall\n", fmt(a, sizeof a, speed_mm_s, 0),
+               (long)(duty_needed * 100.0f), (long)(MOTOR_MAX_DUTY * 100.0f));
+    }
+    if (FWD_FF_PER_MM_S <= 0.0f && FWD_KP_PER_MM > 0.0f &&
+        duty_needed / FWD_KP_PER_MM > 0.8f * MOTION_MAX_FWD_ERROR_MM) {
+        char b[16];
+        printf("WARNING: FWD_FF_PER_MM_S is 0, PID lag ~%s mm vs abort at %s mm: "
+               "set FWD_FF_PER_MM_S from the motor test ff estimate\n",
+               fmt(a, sizeof a, duty_needed / FWD_KP_PER_MM, 0),
+               fmt(b, sizeof b, MOTION_MAX_FWD_ERROR_MM, 0));
+    }
+}
+
 /* Countdown + gyro calibration for the motion tests. Returns true when ready. */
 static bool motion_test_ready(uint32_t now)
 {
     if (s_phase == -1) {
-        const char *missing = config_missing_hardware_values();
-        if (missing != 0 || !imu_ok()) {
+        if (!imu_ok()) {
             if (print_due(now, 1000u)) {
-                printf("cannot run: %s\n", missing != 0 ? missing : "IMU not responding");
+                printf("cannot run: IMU not responding\n");
             }
             return false;
         }
@@ -219,6 +421,11 @@ static void report_motion(const char *what, bool ok)
 
 static void test_motion_forward(uint32_t now)
 {
+    static bool announced;
+    if (!announced) {
+        announced = true;
+        warn_forward_speed(SEARCH_SPEED_MM_S);
+    }
     if (s_done || !motion_test_ready(now)) {
         print_fault_once();
         return;
@@ -249,6 +456,61 @@ static void test_motion_turn(uint32_t now)
     s_done = true;
 }
 
+/* DIST_CAL: drive DIST_CAL_CELLS straight on encoders + gyro only, then report the
+ * distance the encoders measured. The user compares it with a tape measure. */
+static void test_dist_cal(uint32_t now)
+{
+    static bool announced;
+    if (!announced) {
+        announced = true;
+        char a[16], b[16];
+        printf("distance calibration: %u cells = %s mm at %s mm/s, no walls used\n",
+               (unsigned)DIST_CAL_CELLS,
+               fmt(a, sizeof a, (float)DIST_CAL_CELLS * CELL_SIZE_MM, 0),
+               fmt(b, sizeof b, DIST_CAL_SPEED_MM_S, 0));
+        printf("mark the start position; keep still for the gyro calibration\n");
+        warn_forward_speed(DIST_CAL_SPEED_MM_S);
+    }
+    if (s_done || !motion_test_ready(now)) {
+        print_fault_once();
+        return;
+    }
+
+    motion_set_wall_centering(false);
+    int32_t c0_l = encoders_left_counts();
+    int32_t c0_r = encoders_right_counts();
+    float h0 = imu_heading_deg();
+
+    float target_mm = (float)DIST_CAL_CELLS * CELL_SIZE_MM;
+    bool ok = motion_forward_mm(target_mm, DIST_CAL_SPEED_MM_S, DIST_CAL_ACCEL_MM_S2);
+    if (ok) {
+        hold_ms(500u); /* let the position loop settle before reading */
+    }
+
+    int32_t dl = encoders_left_counts() - c0_l;
+    int32_t dr = encoders_right_counts() - c0_r;
+    float l_mm = (float)dl * MM_PER_COUNT;
+    float r_mm = (float)dr * MM_PER_COUNT;
+    float reported = 0.5f * (l_mm + r_mm);
+    float drift = imu_heading_deg() - h0;
+    motion_disable();
+
+    char a[16], b[16], c[16], d[16];
+    printf("dist_cal %s  target %s mm  reported %s mm (L %s R %s)\n",
+           ok ? "done" : "FAILED", f1(a, sizeof a, target_mm), f1(b, sizeof b, reported),
+           f1(c, sizeof c, l_mm), f1(d, sizeof d, r_mm));
+    printf("counts L %ld R %ld  heading change %s deg\n", (long)dl, (long)dr,
+           f1(a, sizeof a, drift));
+    if (ok) {
+        printf("measure the real distance: DISTANCE_CAL = %s x real / %s\n",
+               fmt(a, sizeof a, DISTANCE_CAL, 4), f1(b, sizeof b, reported));
+    } else {
+        print_fault_once();
+    }
+    led_set_pattern(ok ? LED_PATTERN_SLOW : LED_PATTERN_ERROR);
+    s_done = true;
+}
+
 /* ------------------------------------------------------------------------ */
 
 void hw_test_init(void)
@@ -267,12 +529,14 @@ void hw_test_run(void)
     uint32_t now = board_millis();
     switch (TEST_MODE) {
     case TEST_MODE_LED:            test_led(now);            break;
+    case TEST_MODE_BUTTON:         test_button(now);         break;
     case TEST_MODE_MOTORS:         test_motors(now);         break;
     case TEST_MODE_ENCODERS:       test_encoders(now);       break;
     case TEST_MODE_IR:             test_ir(now);             break;
     case TEST_MODE_GYRO:           test_gyro(now);           break;
     case TEST_MODE_MOTION_FORWARD: test_motion_forward(now); break;
     case TEST_MODE_MOTION_TURN:    test_motion_turn(now);    break;
+    case TEST_MODE_DIST_CAL:       test_dist_cal(now);       break;
     default:                                                 break;
     }
 }

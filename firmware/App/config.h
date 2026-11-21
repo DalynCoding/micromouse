@@ -3,9 +3,9 @@
  *
  * Rules (see CLAUDE.md):
  *   - The unit is part of the name (_MM, _MM_S, _MM_S2, _DEG, _DEG_S, _MS, _US, _HZ).
- *   - Hardware values that are not known yet are TODO constants set to 0. Code that
- *     needs them checks config_missing_hardware_values() and refuses to drive the
- *     maze until they are filled in. Hardware test modes still work.
+ *   - Hardware values that are not known yet are TODO constants set to 0. The maze
+ *     program checks config_missing_hardware_values() and refuses to start until
+ *     they are filled in. Hardware test modes still work.
  *   - Values marked "TODO tune" are starting guesses, not measurements.
  *
  * This header is pure C (no HAL), so host builds may include it as well.
@@ -19,17 +19,34 @@
 
 /* Hardware test modes. Set TEST_MODE to one of these, flash, press reset, and watch
  * the Bluetooth serial output. TEST_MODE_NONE runs the real maze program.
- * Recommended order on a new robot: LED -> ENCODERS -> IR -> GYRO -> MOTORS -> ... */
+ * Bring-up order (README): LED -> BUTTON -> ENCODERS -> MOTORS (one side) -> IR ->
+ * GYRO -> second driver back in -> MOTORS (both) -> DIST_CAL. */
 #define TEST_MODE_NONE            0  /* normal maze-solving run                       */
 #define TEST_MODE_LED             1  /* LED blink + printf counter (Bluetooth check)   */
-#define TEST_MODE_MOTORS          2  /* each motor fwd then rev at low duty, wheels UP */
-#define TEST_MODE_ENCODERS        3  /* print encoder counts, turn wheels by hand      */
+#define TEST_MODE_MOTORS          2  /* motor fwd then rev at low duty, wheels UP      */
+#define TEST_MODE_ENCODERS        3  /* counts / mm / wheel turns, turn wheels by hand */
 #define TEST_MODE_IR              4  /* print IR raw readings and wall flags           */
 #define TEST_MODE_GYRO            5  /* gyro bias cal, then rate + heading             */
-#define TEST_MODE_MOTION_FORWARD  6  /* drive forward one cell (needs calibration)     */
-#define TEST_MODE_MOTION_TURN     7  /* four right pivots in place (needs calibration) */
+#define TEST_MODE_MOTION_FORWARD  6  /* drive forward one cell (needs tuning)          */
+#define TEST_MODE_MOTION_TURN     7  /* four right pivots in place (needs tuning)      */
+#define TEST_MODE_BUTTON          8  /* print the PA0 KEY level whenever it changes    */
+#define TEST_MODE_DIST_CAL        9  /* drive DIST_CAL_CELLS straight, print distance  */
 
 #define TEST_MODE                 TEST_MODE_LED
+
+/* TEST_MODE_MOTORS: which side to drive. Only one DRV8838 is fitted during bring-up:
+ * U1 drives the RIGHT motor, U2 the LEFT. An unfitted side is harmless (it just
+ * reports "no movement"). */
+#define MOTOR_TEST_SIDE_LEFT      1
+#define MOTOR_TEST_SIDE_RIGHT     2
+#define MOTOR_TEST_SIDE_BOTH      3
+#define MOTOR_TEST_SIDE           MOTOR_TEST_SIDE_BOTH  /* set to the fitted side */
+
+/* TEST_MODE_DIST_CAL: straight run on encoder distance + gyro heading only (no walls).
+ * Needs both drivers. See DISTANCE_CAL for what to do with the result. */
+#define DIST_CAL_CELLS            5u      /* 5 x 180 mm = 900 mm */
+#define DIST_CAL_SPEED_MM_S       150.0f
+#define DIST_CAL_ACCEL_MM_S2      500.0f
 
 /* Print interval for test modes. 9600 baud = ~960 characters/s, keep lines short. */
 #define TEST_PRINT_INTERVAL_MS    100u
@@ -58,14 +75,40 @@
 #define CONTROL_STALL_TIMEOUT_MS  20u
 
 /* ======================================================================== */
-/*  Drive train                                                             */
+/*  Drive train (measured 2026-11-20)                                       */
 /* ======================================================================== */
 
-#define ENCODER_COUNTS_PER_MOTOR_REV  12.0f  /* Pololu magnetic encoder, 4x decoding */
-#define MOTOR_GEARBOX_RATIO           0.0f   /* TODO: confirm from the parts list (e.g. 30:1 -> 29.86f) */
-#define PINION_TEETH                  15.0f  /* module 0.5 pinion on the motor shaft */
-#define WHEEL_GEAR_TEETH              57.0f  /* gear on each wheel */
-#define TIRE_DIAMETER_MM              0.0f   /* TODO: measure (about 32 mm expected) */
+/* Pololu 30:1 HPCB 6 V micro metal gearmotor. The magnetic encoder sits on the motor
+ * shaft; the 15-tooth pinion sits on the gearbox output shaft and drives a 56-tooth
+ * gear on each wheel of that side. */
+#define ENCODER_CPR                   12     /* counts per motor-shaft rev, 4x decoding */
+#define GEARBOX_RATIO                 29.86f /* exact ratio of the "30:1" gearbox */
+#define PINION_TEETH                  15     /* module 0.5, on the gearbox output shaft */
+#define WHEEL_GEAR_TEETH              56     /* gear on each wheel */
+#define WHEEL_DIAMETER_MM             31.0f  /* tire outside diameter */
+
+/* Distance calibration, scales MM_PER_COUNT. Set it with TEST_MODE_DIST_CAL:
+ * measure how far the robot really travelled with a tape measure, then
+ *     DISTANCE_CAL = (current DISTANCE_CAL) x real_mm / reported_mm
+ * (with the default 1.0 that is simply real / reported). Example: reported 900 mm,
+ * real 912 mm -> 1.013. Tires wear and the effective diameter under load differs
+ * from the measured one, so re-check it now and then. */
+#define DISTANCE_CAL                  1.0f
+
+/* Derived at compile time - do not edit, change the constants above instead.
+ * With the values above: 1337.7 counts per wheel turn, 0.07280 mm per count,
+ * 2472.5 counts per 180 mm cell. */
+#define COUNTS_PER_WHEEL_REV  ((float)ENCODER_CPR * GEARBOX_RATIO * \
+                               (float)WHEEL_GEAR_TEETH / (float)PINION_TEETH)
+#define MM_PER_COUNT          (DISTANCE_CAL * 3.14159265f * WHEEL_DIAMETER_MM / \
+                               COUNTS_PER_WHEEL_REV)
+#define COUNTS_PER_CELL       (CELL_SIZE_MM / MM_PER_COUNT)
+
+/* Measured no-load speed at 100 % duty (6 V regulated motor supply): Pololu rates
+ * the gearbox output at ~1000 RPM -> 1000 x 15/56 = 268 wheel RPM -> ~435 mm/s;
+ * about 430 mm/s observed. Duty d gives at most d x this speed, so MOTOR_MAX_DUTY
+ * caps the top speed (0.40 -> ~170 mm/s). */
+#define MOTOR_NO_LOAD_SPEED_MM_S      430.0f
 
 #define TRACK_WIDTH_MM                100.0f /* tire centre to tire centre, approximate */
 #define WHEEL_AXLE_OFFSET_MM          18.0f  /* axles at +/-18 mm from the turning centre */
@@ -87,8 +130,12 @@
 /* ======================================================================== */
 
 #define MOTOR_PWM_FREQ_HZ             20000u /* TIM4 PWM frequency (inaudible) */
-#define MOTOR_MAX_DUTY                0.40f  /* hard clamp on |duty|, raise carefully */
-#define MOTOR_TEST_DUTY               0.15f  /* duty used by TEST_MODE_MOTORS */
+/* Hard clamp on |duty|, raise carefully. 0.40 limits the robot to ~170 mm/s
+ * (MOTOR_NO_LOAD_SPEED_MM_S x 0.40, less under load): enough for the motor test, NOT
+ * for DIST_CAL_SPEED_MM_S or SEARCH_SPEED_MM_S. Raise it (e.g. 0.6, later ~0.8) only
+ * after TEST_MODE_MOTORS shows the right signs on both sides. */
+#define MOTOR_MAX_DUTY                0.40f
+#define MOTOR_TEST_DUTY               0.20f  /* TEST_MODE_MOTORS, ~85 mm/s no-load */
 
 /* ======================================================================== */
 /*  IR wall sensors                                                         */
@@ -141,10 +188,15 @@
 /*  Motion (all TODO tune)                                                  */
 /* ======================================================================== */
 
+/* Conservative first-run speeds. The motors top out at MOTOR_NO_LOAD_SPEED_MM_S
+ * (~430 mm/s) with no load, so keep real speeds well below it to leave duty for the
+ * controllers. Every forward move is clamped to MAX_SPEED_MM_S. Both speeds also
+ * need MOTOR_MAX_DUTY raised above 0.40 (see there). TODO tune. */
+#define MAX_SPEED_MM_S                350.0f
 #define SEARCH_SPEED_MM_S             250.0f
 #define SEARCH_ACCEL_MM_S2            1000.0f
 #define FAST_RUN_COUNT                3
-#define FAST_SPEEDS_MM_S              { 400.0f, 600.0f, 800.0f } /* one per fast run */
+#define FAST_SPEEDS_MM_S              { 300.0f, 325.0f, 350.0f } /* one per fast run, <= MAX_SPEED_MM_S */
 #define FAST_ACCEL_MM_S2              2000.0f
 #define CREEP_SPEED_MM_S              80.0f   /* front wall alignment */
 
@@ -192,12 +244,11 @@
 /*  Helpers                                                                 */
 /* ======================================================================== */
 
-/* Returns a short description of the first hardware TODO that is still 0, or 0 (NULL)
- * if all are filled in. Pure C, defined inline so host builds can use it too. */
+/* Returns the name of the first hardware TODO the maze program needs that is still
+ * 0, or 0 (NULL) if all are filled in. Pure C, defined inline so host builds can use
+ * it too. (The motion test modes do not need these.) */
 static inline const char *config_missing_hardware_values(void)
 {
-    if (MOTOR_GEARBOX_RATIO <= 0.0f)     return "MOTOR_GEARBOX_RATIO";
-    if (TIRE_DIAMETER_MM <= 0.0f)        return "TIRE_DIAMETER_MM";
     if (MOUSE_BACK_TO_CENTER_MM <= 0.0f) return "MOUSE_BACK_TO_CENTER_MM";
     return 0;
 }

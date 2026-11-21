@@ -184,9 +184,6 @@ void motion_init(void)
 
 bool motion_enable(void)
 {
-    if (config_missing_hardware_values() != 0 || !encoders_calibrated()) {
-        return false;
-    }
     if (!imu_ok() || control_faulted()) {
         return false;
     }
@@ -202,6 +199,9 @@ void motion_disable(void)
 void motion_start_forward(float distance_mm, float max_speed_mm_s, float accel_mm_s2,
                           float first_boundary_mm)
 {
+    if (max_speed_mm_s > MAX_SPEED_MM_S) {
+        max_speed_mm_s = MAX_SPEED_MM_S;
+    }
     uint32_t irq = board_critical_enter();
     profile_start(&s_fwd, distance_mm, max_speed_mm_s, 0.0f, accel_mm_s2, 0.0f);
     s_boundary_enabled = (first_boundary_mm >= 0.0f);

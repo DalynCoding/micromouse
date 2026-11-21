@@ -23,7 +23,7 @@
  * mouse position and read the walls of the cell it has just entered (the side sensors
  * are IR_SIDE_SENSOR_AHEAD_MM ahead of the centre, so they are inside the new cell).
  *
- * All moves need the drive-train TODOs in config.h; they return false otherwise.
+ * Forward speeds are clamped to MAX_SPEED_MM_S.
  */
 #ifndef CONTROL_MOTION_H
 #define CONTROL_MOTION_H
@@ -54,8 +54,7 @@ void motion_reset_controllers(void);
 void motion_init(void);
 
 /* Enter CONTROL_MODE_MOTION holding the current position/heading. Returns false if
- * the drive-train constants are missing, the gyro is not working or a fault is
- * latched. */
+ * the gyro is not working or a fault is latched. */
 bool motion_enable(void);
 
 /* Back to CONTROL_MODE_OFF (motors off). */
