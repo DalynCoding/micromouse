@@ -205,6 +205,10 @@ STOP, I2C re-init) and reconfigures the gyro every `IMU_RECOVERY_INTERVAL_MS`; M
 faults if the IMU is lost; `CONTROL_OVERRUN_LIMIT` ticks over `CONTROL_OVERRUN_US` latch a
 "control tick overrun" fault; faults and IMU loss/recovery print over Bluetooth in test
 modes. If it recurs, check the IMU carrier's wiring and joints.
+2026-11-26 – **gyro passes** (`TEST_MODE_GYRO`): 90° CCW by hand reads +90, so
+`IMU_GYRO_Z_INVERT = 0` is confirmed; still readings steady. Next session: IR hardware
+fix (crosstalk + receiver gain), then IR calibration, `TEST_MODE_DIST_CAL`,
+`MOUSE_BACK_TO_CENTER_MM`, motion tuning.
 
 ## Firmware architecture
 

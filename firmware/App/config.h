@@ -34,7 +34,7 @@
 #define TEST_MODE_IR_DIAG        10  /* one emitter at a time, brighter, on/off ADC    */
 #define TEST_MODE_IR_SWEEP       11  /* IR readings at settle 10/20/30/50/80 us         */
 
-#define TEST_MODE                 TEST_MODE_IR
+#define TEST_MODE                 TEST_MODE_GYRO
 
 /* TEST_MODE_MOTORS: which side to drive. Only one DRV8838 is fitted during bring-up:
  * U1 drives the RIGHT motor, U2 the LEFT. An unfitted side is harmless (it just
@@ -181,7 +181,7 @@
 
 #define IMU_I2C_ADDR_7BIT             0x6Bu  /* SA0 pulled high on the Pololu carrier */
 #define IMU_GYRO_SENS_MDPS_PER_LSB    35.0f  /* +/-1000 dps full scale (CTRL2_G FS=10) */
-#define IMU_GYRO_Z_INVERT             0      /* TODO: set so a left (CCW) turn is positive */
+#define IMU_GYRO_Z_INVERT             0      /* measured 2026-11-26: 90 deg CCW by hand -> +90 */
 #define IMU_CALIB_SAMPLES             1000u  /* bias average length, at 1 kHz = 1 s */
 #define IMU_I2C_TIMEOUT_MS            2u
 #define IMU_MAX_CONSECUTIVE_ERRORS    3u     /* failed reads in a row -> IMU lost */

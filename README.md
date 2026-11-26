@@ -34,20 +34,19 @@ docs/            setup notes, calibration logs
 - Done and tested on the host: maze map, floodfill, planner, the search / fast-run
   logic (unit tests + simulator), velocity profile and PID.
 - Robot assembled; power rails verified on the bench (see *Board bring-up* in
-  `CLAUDE.md`). **On hold for parts:** U1 (right motor driver) is dead and the Black
-  Pill has a partial short on its 5V line; both are being replaced (details in the
-  bring-up log in `CLAUDE.md`).
-- Hardware tests passed so far: LED/Bluetooth, KEY button, both encoders, left motor.
-  IR sensors read ≈0 on all three (under investigation, `TEST_MODE_IR_DIAG`).
-- Written, not yet run on hardware: all drivers, the control loop, motion, the app
-  state machine and the hardware test modes.
+  `CLAUDE.md`). The Black Pill and the right DRV8838 were replaced on 2026-11-25.
+- Hardware tests passed: LED/Bluetooth, KEY button, both encoders, both motors (all
+  direction signs set), gyro (sign confirmed, CCW = positive).
+- IR sensors work but saturate and leak light from LED to receiver: hardware fix
+  (heat shrink / barrier, lower receiver load resistors) and calibration are next.
+- Not yet run on hardware: distance calibration, closed-loop motion, the maze program.
 - The CubeMX project is in `firmware/`, with the `main.c` hooks and `App/` in the
   build. Its settings match [docs/cubemx-setup.md](docs/cubemx-setup.md) and it
   compiles with 0 errors / 0 warnings.
 - **Measured:** drivetrain (29.86:1 gearbox, 15 → 56 tooth gears, 31 mm tires: 1338
   counts per wheel turn, 0.0728 mm per count, ~430 mm/s no-load top speed).
 - **Still to measure:** distance calibration (`DISTANCE_CAL`), start-position offset,
-  right motor direction sign, gyro direction sign, IR calibration tables and
+  IR calibration tables and
   thresholds, PID gains and feed-forward. All are marked `TODO` in
   `firmware/App/config.h`. The maze program refuses to start until
   `MOUSE_BACK_TO_CENTER_MM` is set, but the hardware test modes work without it.
