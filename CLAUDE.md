@@ -62,8 +62,9 @@ docs/         notes, calibration logs
     (repaired with new regulators and a wire jumper).
 - **IR wall sensors:** 3 sets – LEFT (looks straight left), FRONT (looks straight ahead),
   RIGHT (looks straight right). Each set is an SFH4545 IR LED switched low-side by a
-  2N2222-type NPN (fitted parts are generic "2N2222 / A331" TO-92; the footprint expects
-  PN2222A E-B-C) with **22 Ω from 5 V (≈150 mA pulses)**, and a TEFT4300 phototransistor
+  2N2222-type NPN (fitted parts are generic "2N2222 / A331" TO-92; a loose part measured
+  on the bench is **E-B-C**, left to right with the flat face toward you, which matches
+  the footprint: pad 1 square = E = GND) with **22 Ω from 5 V (≈150 mA pulses)**, and a TEFT4300 phototransistor
   into an ADC pin (4.7 kΩ to GND, powered from 3.3 V). The KiCad files still say 33 Ω
   (R2/R5/R8, ≈100 mA); the board was changed to 22 Ω on 2026-11-21. Side sensors sit
   ≈40 mm ahead of the turning centre; the front sensor is at the nose (≈70 mm ahead).
@@ -72,7 +73,7 @@ docs/         notes, calibration logs
     ≈0.5 W into the resistor. Do not halt the MCU with the debugger while IR sampling
     runs (it could stop mid-pulse). Confirm the 150 mA pulse against the SFH4545
     datasheet's pulse-current rating.
-  - Read sequence per sensor: ADC with LED off (ambient) → LED on → wait ~50 µs → ADC →
+  - Read sequence per sensor: ADC with LED off (ambient) → LED on → wait ~80 µs → ADC →
     LED off → value = on − off.
   - 4.7 kΩ source impedance: use a long ADC sampling time (≥ 84 cycles).
   - Readings are nonlinear (rise steeply near walls): convert to mm with a calibration table.
@@ -157,6 +158,53 @@ sockets), and **check that the S7V8F5 output is 5.0 V before fitting the new one
 Lessons: power off before plugging anything (HC-05, battery); add a power switch;
 measure supply current at every test step; next PCB revision: reverse-polarity
 protection and a power switch.
+2026-11-25 – new Black Pill and new DRV8838 (U1) fitted; 10 kΩ bodge removed. Rails OK
+(S7V8F5 out 5.2 V, Black Pill 5V pin 4.9 V), supply current 0.05 A with everything
+plugged in. **Both motors pass** (`TEST_MODE_MOTORS`, BOTH, wheels up): all four phases
+`encoder sign OK`, no cross-talk between sides; LEFT ≈58–61 mm/s, RIGHT ≈49 mm/s at
+20 % duty (ff estimates 0.0035 / 0.0041). `MOTOR_RIGHT_INVERT = 0` confirmed visually.
+IR transistor pinout: a loose "2N2222" was measured on the bench – diode test shows NPN
+with the base in the middle, outer legs OL both ways; gain test (5 V, 1 kΩ to the right
+leg, 63 kΩ to the base, meter from the left leg to GND) read 5 mA, which is only
+possible forward-active → **E-B-C**, matching the footprint (Q3/Q5/Q7 on F.Cu, pad 1
+square = E = GND, flat edge of the silkscreen on the pad 1-2-3 viewing side). Still to
+confirm: that part came from the same bag, and the installed parts pass the in-circuit
+checks. (Later the same day: ruled out – see below.)
+`TEST_MODE_IR_DIAG` locked to RIGHT (`IR_DIAG_ONLY` in hw_test.c): PA3 really goes
+high during pulses (pin level read via SWD, ≈10 % of samples, matching the register).
+In circuit on the RIGHT stage: base ≈70 mV average (drive arrives and the base junction
+conducts), but ≈0 V across the 22 Ω resistor and no glow on a phone camera, so no
+collector current. Power off, diode mode between the RIGHT transistor's outer pads
+reads 0.5–0.7 V one way, which a healthy, correctly seated NPN cannot give. Suspects:
+the installed RIGHT transistor is damaged, or an emitter/collector joint is bad.
+**Root cause found: the IR LEDs (SFH4545) were soldered in backwards** – on a re-check
+the diode test showed reverse orientation (the 2026-11-21 "≈1.1 V, OK" note was
+mistaken). With the RIGHT LED flipped (short leg / flat edge into the **square pad =
+cathode**, toward the transistor collector), the RIGHT sensor works in
+`TEST_MODE_IR_DIAG`. The transistors were never the problem (orientation ruled out).
+LEFT and FRONT LEDs to be flipped the same way. (A continuity reading of R7 as open
+did not stop the sensor working – most likely the meter range or probe contact;
+re-measure R1/R4/R7 on a high range if in doubt.)
+2026-11-25/26 – all three IR sensors respond (LEDs flipped, re-aimed and hot-glued).
+`IR_LED_SETTLE_US` raised 50 → 80 µs. **The receivers saturate:** raw ≈3900 (the
+TEFT4300 into 4.7 kΩ tops out near 3.15 V) from 10 mm to ~100 mm, so there is no
+distance resolution where it matters. A settle-time sweep (`TEST_MODE_IR_SWEEP`, 10–80 µs)
+showed 20 and 50 mm saturated even at 10 µs; shorter settle only helps at ≥100 mm, so
+timing cannot fix it. With the robot held in the air the "no wall" reading is still
+≈500–2400 and grows with settle time → light leaks directly from each LED into its
+receiver (crosstalk), not table reflections. Fix needed in hardware: block the leak
+(black heat shrink over the full body of each LED and receiver, clear hot glue must not
+bridge them, a barrier between them) and cut the gain (receiver loads R3/R6/R9 4.7 kΩ →
+≈1 kΩ, and/or LED resistors 22 Ω → 47–68 Ω), then recalibrate.
+2026-11-26 – **IMU I2C bus lock-up seen:** ~39 s into a test the bus glitched (BERR,
+BUSY latched); every 1 ms tick then waited HAL's 25 ms busy timeout, the tick rate fell
+to 38/s, the main loop starved (no Bluetooth output, LED frozen). Firmware hardened:
+`imu_update()` skips the transfer when BUSY is set and marks the IMU lost after
+`IMU_MAX_CONSECUTIVE_ERRORS`; `imu_service()` (main loop) clears the bus (9 SCL clocks +
+STOP, I2C re-init) and reconfigures the gyro every `IMU_RECOVERY_INTERVAL_MS`; MOTION mode
+faults if the IMU is lost; `CONTROL_OVERRUN_LIMIT` ticks over `CONTROL_OVERRUN_US` latch a
+"control tick overrun" fault; faults and IMU loss/recovery print over Bluetooth in test
+modes. If it recurs, check the IMU carrier's wiring and joints.
 
 ## Firmware architecture
 

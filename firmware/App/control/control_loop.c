@@ -19,6 +19,7 @@ static volatile uint32_t s_ms_since_heartbeat;
 static volatile bool s_fault;
 static const char *volatile s_fault_reason = "";
 static volatile uint32_t s_max_tick_cycles;
+static uint32_t s_overruns;
 static bool s_started;
 
 /* main-loop side of the stall check */
@@ -35,6 +36,7 @@ void control_init(void)
     s_fault = false;
     s_fault_reason = "";
     s_max_tick_cycles = 0;
+    s_overruns = 0;
     s_started = false;
 }
 
@@ -75,6 +77,11 @@ void control_tick(void)
         control_raise_fault("main loop heartbeat lost");
     }
 
+    /* heading comes from the gyro: no IMU, no closed-loop motion */
+    if (s_mode == CONTROL_MODE_MOTION && !imu_ok()) {
+        control_raise_fault("IMU lost (I2C)");
+    }
+
     /* 3 + 4. motor output */
     float left = 0.0f, right = 0.0f;
     if (!s_fault) {
@@ -103,6 +110,13 @@ void control_tick(void)
     uint32_t dt = board_cycles() - t0;
     if (dt > s_max_tick_cycles) {
         s_max_tick_cycles = dt;
+    }
+    if (dt > CONTROL_OVERRUN_US * board_cycles_per_us()) {
+        if (++s_overruns >= CONTROL_OVERRUN_LIMIT) {
+            control_raise_fault("control tick overrun");
+        }
+    } else {
+        s_overruns = 0;
     }
 }
 

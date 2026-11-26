@@ -55,4 +55,14 @@ void imu_set_heading(float deg);
 /* Number of failed I2C reads since init. */
 uint32_t imu_error_count(void);
 
+/* Bus-fault handling. After IMU_MAX_CONSECUTIVE_ERRORS failed reads in a row (or a
+ * latched BUSY flag) the tick marks the IMU lost and stops using the bus (imu_ok()
+ * turns false). imu_service(), called from the main loop, then clears the bus and
+ * reconfigures the gyro, at most every IMU_RECOVERY_INTERVAL_MS (blocks ~100 ms per
+ * attempt). The bias survives a recovery; the heading does not (it missed the gap). */
+void imu_service(void);
+bool imu_lost(void);
+uint32_t imu_lost_count(void);
+uint32_t imu_recovered_count(void);
+
 #endif /* HW_IMU_H */

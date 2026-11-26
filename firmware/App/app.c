@@ -363,10 +363,36 @@ void app_init(void)
     }
 }
 
+/* Main-loop side of fault reporting: IMU bus loss / recovery and, in test modes, a
+ * latched control fault (the maze program reports faults itself in APP_ERROR). */
+static void report_faults(void)
+{
+    static uint32_t lost_seen, recovered_seen;
+    static bool fault_printed;
+    uint32_t lost = imu_lost_count();
+    uint32_t rec = imu_recovered_count();
+    if (lost != lost_seen) {
+        lost_seen = lost;
+        printf("IMU lost: I2C read failed %lu times in a row (bus glitch?) - recovering\n",
+               (unsigned long)IMU_MAX_CONSECUTIVE_ERRORS);
+    }
+    if (rec != recovered_seen) {
+        recovered_seen = rec;
+        printf("IMU recovered (bus cleared, gyro reconfigured; heading not valid)\n");
+    }
+    if (TEST_MODE != TEST_MODE_NONE && control_faulted() && !fault_printed) {
+        fault_printed = true;
+        led_set_pattern(LED_PATTERN_ERROR);
+        printf("FAULT: %s (motors stopped, reset to clear)\n", control_fault_reason());
+    }
+}
+
 void app_run(void)
 {
     control_heartbeat();
     led_update(board_millis());
+    imu_service();
+    report_faults();
 
     if (TEST_MODE != TEST_MODE_NONE) {
         hw_test_run();

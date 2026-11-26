@@ -308,17 +308,72 @@ static void test_motors(uint32_t now)
 /* IR, GYRO                                                                  */
 /* ------------------------------------------------------------------------ */
 
+/* IR calibration: average each sensor over IR_CAL_WINDOW_MS (one sample per full
+ * L/F/R cycle) and print 2x per second. Press KEY to print a "MARK n" line with the
+ * current averages - hold a wall at a known distance, press KEY, note n + distance. */
+#define IR_CAL_WINDOW_MS  500u
+
 static void test_ir(uint32_t now)
 {
-    if (!print_due(now, TEST_PRINT_INTERVAL_MS)) {
-        return;
+    static uint32_t last_cycle;
+    static uint32_t window_start_ms;
+    static int32_t sum[IR_COUNT], sum_amb[IR_COUNT];
+    static int16_t lo[IR_COUNT], hi[IR_COUNT];
+    static int32_t n;
+    static int16_t avg[IR_COUNT], avg_amb[IR_COUNT];
+    static uint8_t last_button;
+    static uint32_t marks;
+
+    if (s_phase == -1) {
+        printf("IR calibration: avg over %lu ms, KEY = MARK. raw = on - off (ADC counts)\n",
+               (unsigned long)IR_CAL_WINDOW_MS);
+        last_button = button_level();
+        window_start_ms = now;
+        s_phase = 0;
     }
-    printf("IR L %4d F %4d R %4d  amb %4d %4d %4d  wall %c%c%c\n",
-           ir_sensor_raw(IR_LEFT), ir_sensor_raw(IR_FRONT), ir_sensor_raw(IR_RIGHT),
-           ir_sensor_ambient(IR_LEFT), ir_sensor_ambient(IR_FRONT),
-           ir_sensor_ambient(IR_RIGHT),
-           ir_wall_present(IR_LEFT) ? 'L' : '-', ir_wall_present(IR_FRONT) ? 'F' : '-',
-           ir_wall_present(IR_RIGHT) ? 'R' : '-');
+
+    uint32_t cycle = ir_sensors_cycle_count();
+    if (cycle != last_cycle) {
+        last_cycle = cycle;
+        for (int i = 0; i < IR_COUNT; i++) {
+            int16_t r = ir_sensor_raw((ir_id_t)i);
+            if (n == 0 || r < lo[i]) lo[i] = r;
+            if (n == 0 || r > hi[i]) hi[i] = r;
+            sum[i] += r;
+            sum_amb[i] += ir_sensor_ambient((ir_id_t)i);
+        }
+        n++;
+    }
+
+    if ((now - window_start_ms) >= IR_CAL_WINDOW_MS && n > 0) {
+        for (int i = 0; i < IR_COUNT; i++) {
+            avg[i] = (int16_t)(sum[i] / n);
+            avg_amb[i] = (int16_t)(sum_amb[i] / n);
+        }
+        printf("IR avg L %4d F %4d R %4d  spread %d/%d/%d  amb %d %d %d  wall %c%c%c\n",
+               avg[IR_LEFT], avg[IR_FRONT], avg[IR_RIGHT],
+               hi[IR_LEFT] - lo[IR_LEFT], hi[IR_FRONT] - lo[IR_FRONT],
+               hi[IR_RIGHT] - lo[IR_RIGHT], avg_amb[IR_LEFT], avg_amb[IR_FRONT],
+               avg_amb[IR_RIGHT], avg[IR_LEFT] > IR_SIDE_WALL_THRESHOLD_RAW ? 'L' : '-',
+               avg[IR_FRONT] > IR_FRONT_WALL_THRESHOLD_RAW ? 'F' : '-',
+               avg[IR_RIGHT] > IR_SIDE_WALL_THRESHOLD_RAW ? 'R' : '-');
+        for (int i = 0; i < IR_COUNT; i++) {
+            sum[i] = 0;
+            sum_amb[i] = 0;
+        }
+        n = 0;
+        window_start_ms = now;
+    }
+
+    uint8_t b = button_level();
+    if (b != last_button) {
+        last_button = b;
+        if (b == (uint8_t)BUTTON_PRESSED_LEVEL) {
+            marks++;
+            printf(">>> MARK %lu  L %d  F %d  R %d\n", (unsigned long)marks, avg[IR_LEFT],
+                   avg[IR_FRONT], avg[IR_RIGHT]);
+        }
+    }
 }
 
 /* IR_DIAG: light one emitter at a time (every 1 ms, 80 us on - brighter than the
@@ -327,6 +382,8 @@ static void test_ir(uint32_t now)
  * camera; hold a hand ~3 cm in front of that sensor. */
 #define IR_DIAG_SETTLE_US  80u
 #define IR_DIAG_HOLD_MS    3000u
+/* -1 = cycle LEFT/FRONT/RIGHT; or IR_LEFT / IR_FRONT / IR_RIGHT to stay on one sensor */
+#define IR_DIAG_ONLY       (-1)
 
 static void test_ir_diag(uint32_t now)
 {
@@ -335,7 +392,7 @@ static void test_ir_diag(uint32_t now)
     static uint32_t since_ms;
 
     if (focus < 0 || (now - since_ms) >= IR_DIAG_HOLD_MS) {
-        focus = (focus + 1) % IR_COUNT;
+        focus = (IR_DIAG_ONLY >= 0) ? (int)IR_DIAG_ONLY : (focus + 1) % IR_COUNT;
         since_ms = now;
         ir_sensors_diag(focus, IR_DIAG_SETTLE_US);
         printf("--- %s emitter pulsing (80 us every 1 ms) - check it on camera\n",
@@ -346,6 +403,70 @@ static void test_ir_diag(uint32_t now)
         ir_id_t id = (ir_id_t)focus;
         printf("%-5s off %4d  on %4d  diff %4d\n", names[focus], ir_sensor_ambient(id),
                ir_sensor_on(id), ir_sensor_raw(id));
+    }
+}
+
+/* IR_SWEEP: step the emitter-on -> ADC delay through k_sweep_us (normal round-robin,
+ * all three sensors read), IR_SWEEP_STEP_MS per step; the first IR_SWEEP_SETTLE_MS of
+ * each step is discarded and the rest averaged. One line per full cycle (~7.5 s) for
+ * the sensor in IR_SWEEP_ONLY (-1 = all three). Hold a wall at one distance for a cycle. */
+#define IR_SWEEP_STEP_MS    1500u
+#define IR_SWEEP_SETTLE_MS  300u
+#define IR_SWEEP_ONLY       IR_RIGHT
+
+static void test_ir_sweep(uint32_t now)
+{
+    static const uint32_t k_sweep_us[] = { 10u, 20u, 30u, 50u, 80u };
+    static const char *const names[IR_COUNT] = { "LEFT", "FRONT", "RIGHT" };
+    enum { STEPS = (int)(sizeof(k_sweep_us) / sizeof(k_sweep_us[0])) };
+    static int step = -1;
+    static uint32_t step_start_ms, last_cycle;
+    static int32_t sum[IR_COUNT], n;
+    static int32_t result[STEPS][IR_COUNT];
+    static uint32_t cycles;
+
+    if (step < 0 || (now - step_start_ms) >= IR_SWEEP_STEP_MS) {
+        if (step >= 0) {
+            for (int i = 0; i < IR_COUNT; i++) {
+                result[step][i] = (n > 0) ? sum[i] / n : 0;
+            }
+            if (step == STEPS - 1) {
+                cycles++;
+                for (int i = 0; i < IR_COUNT; i++) {
+                    if (IR_SWEEP_ONLY >= 0 && i != (int)IR_SWEEP_ONLY) {
+                        continue;
+                    }
+                    printf("#%lu %-5s", (unsigned long)cycles, names[i]);
+                    for (int k = 0; k < STEPS; k++) {
+                        printf("  %2luus %4ld", (unsigned long)k_sweep_us[k],
+                               (long)result[k][i]);
+                    }
+                    printf("\n");
+                }
+            }
+        } else {
+            printf("IR settle sweep (%s): one line per ~7.5 s cycle\n",
+                   (IR_SWEEP_ONLY >= 0) ? names[IR_SWEEP_ONLY] : "all");
+        }
+        step = (step + 1) % STEPS;
+        step_start_ms = now;
+        ir_sensors_diag(-1, k_sweep_us[step]);
+        for (int i = 0; i < IR_COUNT; i++) {
+            sum[i] = 0;
+        }
+        n = 0;
+        return;
+    }
+    if ((now - step_start_ms) < IR_SWEEP_SETTLE_MS) {
+        return;
+    }
+    uint32_t cycle = ir_sensors_cycle_count();
+    if (cycle != last_cycle) {
+        last_cycle = cycle;
+        for (int i = 0; i < IR_COUNT; i++) {
+            sum[i] += ir_sensor_raw((ir_id_t)i);
+        }
+        n++;
     }
 }
 
@@ -566,6 +687,7 @@ void hw_test_run(void)
     case TEST_MODE_MOTION_TURN:    test_motion_turn(now);    break;
     case TEST_MODE_DIST_CAL:       test_dist_cal(now);       break;
     case TEST_MODE_IR_DIAG:        test_ir_diag(now);        break;
+    case TEST_MODE_IR_SWEEP:       test_ir_sweep(now);       break;
     default:                                                 break;
     }
 }

@@ -32,8 +32,9 @@
 #define TEST_MODE_BUTTON          8  /* print the PA0 KEY level whenever it changes    */
 #define TEST_MODE_DIST_CAL        9  /* drive DIST_CAL_CELLS straight, print distance  */
 #define TEST_MODE_IR_DIAG        10  /* one emitter at a time, brighter, on/off ADC    */
+#define TEST_MODE_IR_SWEEP       11  /* IR readings at settle 10/20/30/50/80 us         */
 
-#define TEST_MODE                 TEST_MODE_IR_DIAG
+#define TEST_MODE                 TEST_MODE_IR
 
 /* TEST_MODE_MOTORS: which side to drive. Only one DRV8838 is fitted during bring-up:
  * U1 drives the RIGHT motor, U2 the LEFT. An unfitted side is harmless (it just
@@ -41,7 +42,7 @@
 #define MOTOR_TEST_SIDE_LEFT      1
 #define MOTOR_TEST_SIDE_RIGHT     2
 #define MOTOR_TEST_SIDE_BOTH      3
-#define MOTOR_TEST_SIDE           MOTOR_TEST_SIDE_LEFT  /* set to the fitted side */
+#define MOTOR_TEST_SIDE           MOTOR_TEST_SIDE_BOTH  /* set to the fitted side */
 
 /* TEST_MODE_DIST_CAL: straight run on encoder distance + gyro heading only (no walls).
  * Needs both drivers. See DISTANCE_CAL for what to do with the result. */
@@ -74,6 +75,12 @@
 /* If the control loop tick counter does not advance for this long, the main loop stops
  * the motors (control loop interrupt has died). */
 #define CONTROL_STALL_TIMEOUT_MS  20u
+
+/* A control tick that runs longer than its slot starves the main loop (the next tick
+ * is already pending). This many over-long ticks in a row stop the motors and latch a
+ * fault. */
+#define CONTROL_OVERRUN_US        900u
+#define CONTROL_OVERRUN_LIMIT     3u
 
 /* ======================================================================== */
 /*  Drive train (measured 2026-11-20)                                       */
@@ -122,7 +129,7 @@
  * TEST_MODE_ENCODERS: "forward" must make the robot drive forward and must make both
  * encoder counts increase. */
 #define MOTOR_LEFT_INVERT             1      /* measured 2026-11-21: ran backward */
-#define MOTOR_RIGHT_INVERT            0      /* TODO: set after motor test */
+#define MOTOR_RIGHT_INVERT            0      /* measured 2026-11-25: forward = forward */
 #define ENCODER_LEFT_INVERT           0      /* measured 2026-11-21: forward = positive */
 #define ENCODER_RIGHT_INVERT          1      /* measured 2026-11-21: read negative forward */
 
@@ -142,7 +149,7 @@
 /*  IR wall sensors                                                         */
 /* ======================================================================== */
 
-#define IR_LED_SETTLE_US              50u    /* emitter on -> ADC sample delay */
+#define IR_LED_SETTLE_US              80u    /* emitter on -> ADC sample delay (TEFT4300 into 4.7k is slow; 2026-11-25) */
 #define IR_LED_MAX_ON_US              100u   /* never exceed (documentation / checks) */
 
 /* Raw (on - off) ADC thresholds for "wall present". PLACEHOLDERS - TODO calibrate
@@ -177,6 +184,8 @@
 #define IMU_GYRO_Z_INVERT             0      /* TODO: set so a left (CCW) turn is positive */
 #define IMU_CALIB_SAMPLES             1000u  /* bias average length, at 1 kHz = 1 s */
 #define IMU_I2C_TIMEOUT_MS            2u
+#define IMU_MAX_CONSECUTIVE_ERRORS    3u     /* failed reads in a row -> IMU lost */
+#define IMU_RECOVERY_INTERVAL_MS      1000u  /* main loop retries the bus this often */
 
 /* ======================================================================== */
 /*  Start-up                                                                */

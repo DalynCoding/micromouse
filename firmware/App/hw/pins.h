@@ -51,6 +51,10 @@ extern UART_HandleTypeDef huart1;/* HC-05, PA9 / PA10                          *
 #define PIN_BUTTON_PIN        GPIO_PIN_0
 
 /* Status LED (active low) */
+#define PIN_IMU_I2C_PORT      GPIOB          /* I2C1 bus-clear (imu.c) */
+#define PIN_IMU_SCL_PIN       GPIO_PIN_8
+#define PIN_IMU_SDA_PIN       GPIO_PIN_9
+
 #define PIN_LED_PORT          GPIOC
 #define PIN_LED_PIN           GPIO_PIN_13
 
