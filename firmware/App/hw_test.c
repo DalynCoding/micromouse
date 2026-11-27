@@ -350,13 +350,16 @@ static void test_ir(uint32_t now)
             avg[i] = (int16_t)(sum[i] / n);
             avg_amb[i] = (int16_t)(sum_amb[i] / n);
         }
-        printf("IR avg L %4d F %4d R %4d  spread %d/%d/%d  amb %d %d %d  wall %c%c%c\n",
-               avg[IR_LEFT], avg[IR_FRONT], avg[IR_RIGHT],
+        printf("IR L %4d %3dmm  F %4d %3dmm  R %4d %3dmm  spread %d/%d/%d  amb %d %d %d"
+               "  wall %c%c%c\n",
+               avg[IR_LEFT], (int)(ir_raw_to_mm(IR_LEFT, avg[IR_LEFT]) + 0.5f),
+               avg[IR_FRONT], (int)(ir_raw_to_mm(IR_FRONT, avg[IR_FRONT]) + 0.5f),
+               avg[IR_RIGHT], (int)(ir_raw_to_mm(IR_RIGHT, avg[IR_RIGHT]) + 0.5f),
                hi[IR_LEFT] - lo[IR_LEFT], hi[IR_FRONT] - lo[IR_FRONT],
                hi[IR_RIGHT] - lo[IR_RIGHT], avg_amb[IR_LEFT], avg_amb[IR_FRONT],
-               avg_amb[IR_RIGHT], avg[IR_LEFT] > IR_SIDE_WALL_THRESHOLD_RAW ? 'L' : '-',
-               avg[IR_FRONT] > IR_FRONT_WALL_THRESHOLD_RAW ? 'F' : '-',
-               avg[IR_RIGHT] > IR_SIDE_WALL_THRESHOLD_RAW ? 'R' : '-');
+               avg_amb[IR_RIGHT], ir_raw_is_wall(IR_LEFT, avg[IR_LEFT]) ? 'L' : '-',
+               ir_raw_is_wall(IR_FRONT, avg[IR_FRONT]) ? 'F' : '-',
+               ir_raw_is_wall(IR_RIGHT, avg[IR_RIGHT]) ? 'R' : '-');
         for (int i = 0; i < IR_COUNT; i++) {
             sum[i] = 0;
             sum_amb[i] = 0;
@@ -370,8 +373,11 @@ static void test_ir(uint32_t now)
         last_button = b;
         if (b == (uint8_t)BUTTON_PRESSED_LEVEL) {
             marks++;
-            printf(">>> MARK %lu  L %d  F %d  R %d\n", (unsigned long)marks, avg[IR_LEFT],
-                   avg[IR_FRONT], avg[IR_RIGHT]);
+            printf(">>> MARK %lu  L %d (%dmm)  F %d (%dmm)  R %d (%dmm)\n",
+                   (unsigned long)marks,
+                   avg[IR_LEFT], (int)(ir_raw_to_mm(IR_LEFT, avg[IR_LEFT]) + 0.5f),
+                   avg[IR_FRONT], (int)(ir_raw_to_mm(IR_FRONT, avg[IR_FRONT]) + 0.5f),
+                   avg[IR_RIGHT], (int)(ir_raw_to_mm(IR_RIGHT, avg[IR_RIGHT]) + 0.5f));
         }
     }
 }

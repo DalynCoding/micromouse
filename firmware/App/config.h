@@ -34,7 +34,7 @@
 #define TEST_MODE_IR_DIAG        10  /* one emitter at a time, brighter, on/off ADC    */
 #define TEST_MODE_IR_SWEEP       11  /* IR readings at settle 10/20/30/50/80 us         */
 
-#define TEST_MODE                 TEST_MODE_GYRO
+#define TEST_MODE                 TEST_MODE_IR
 
 /* TEST_MODE_MOTORS: which side to drive. Only one DRV8838 is fitted during bring-up:
  * U1 drives the RIGHT motor, U2 the LEFT. An unfitted side is harmless (it just
@@ -46,7 +46,7 @@
 
 /* TEST_MODE_DIST_CAL: straight run on encoder distance + gyro heading only (no walls).
  * Needs both drivers. See DISTANCE_CAL for what to do with the result. */
-#define DIST_CAL_CELLS            5u      /* 5 x 180 mm = 900 mm */
+#define DIST_CAL_CELLS            5u      /* 5 x 262.9 mm = 1314 mm */
 #define DIST_CAL_SPEED_MM_S       150.0f
 #define DIST_CAL_ACCEL_MM_S2      500.0f
 
@@ -57,9 +57,19 @@
 /*  Maze                                                                    */
 /* ======================================================================== */
 
-#define MAZE_SIZE_CELLS           16      /* classic maze is 16 x 16 */
-#define CELL_SIZE_MM              180.0f  /* cell pitch (post centre to post centre) */
-#define WALL_THICKNESS_MM         12.0f   /* 180 mm pitch - 168 mm corridor */
+/* Competition maze (not the classic 16 x 16 / 180 mm): 10 x 10 cells, 10 in (254 mm)
+ * open corridor between walls, walls ~0.35 in (8.89 mm) thick. Goal = the 4 centre
+ * cells (set by maze_init for an even size), start = corner (0,0) facing north. */
+#define MAZE_SIZE_CELLS           10
+#define CORRIDOR_WIDTH_MM         254.0f  /* 10 in, wall face to wall face */
+#define WALL_THICKNESS_MM         8.89f   /* ~0.35 in */
+#define CELL_SIZE_MM              (CORRIDOR_WIDTH_MM + WALL_THICKNESS_MM) /* pitch, 262.9 mm */
+
+/* Walls are read this far past the moment the turning centre crosses into a new cell.
+ * At the crossing the front sensor would be ~180 mm from the new cell's far wall (the
+ * end of its range); 40 mm later it is ~140 mm (solid reading) and the side sensors
+ * are ~80 mm into the cell, clear of the posts. Leaves ~91 mm to stop at the centre. */
+#define WALL_SENSE_PAST_BOUNDARY_MM 40.0f
 
 /* ======================================================================== */
 /*  Clocks and timing                                                       */
@@ -149,13 +159,16 @@
 /*  IR wall sensors                                                         */
 /* ======================================================================== */
 
-#define IR_LED_SETTLE_US              80u    /* emitter on -> ADC sample delay (TEFT4300 into 4.7k is slow; 2026-11-25) */
+#define IR_LED_SETTLE_US              30u    /* emitter on -> ADC sample delay (1k receiver load settles by ~20 us; 2026-11-27) */
 #define IR_LED_MAX_ON_US              100u   /* never exceed (documentation / checks) */
 
-/* Raw (on - off) ADC thresholds for "wall present". PLACEHOLDERS - TODO calibrate
- * in the real maze with TEST_MODE_IR. */
-#define IR_SIDE_WALL_THRESHOLD_RAW    300
-#define IR_FRONT_WALL_THRESHOLD_RAW   300
+/* "Wall present" = calibrated distance below these. Measured centred in a cell
+ * (2026-11-27): side walls read 69 mm (with no wall, the next one is ~330 mm away),
+ * front wall 49 mm. Walls are read WALL_SENSE_PAST_BOUNDARY_MM into a new cell, when
+ * that cell's far wall is ~140 mm from the front sensor (~190 raw) and the wall after
+ * it ~400 mm (~0). The front limit sits near the end of the 180 mm table. */
+#define IR_SIDE_WALL_MAX_MM           120.0f
+#define IR_FRONT_WALL_MAX_MM          170.0f
 
 /* Sensor geometry relative to the turning centre */
 #define IR_SIDE_SENSOR_AHEAD_MM       40.0f  /* side sensors are 40 mm ahead of centre */
@@ -229,11 +242,12 @@
  * 0 = disabled. TODO: enable after IR calibration. */
 #define WALL_CENTER_KP_DEG_PER_MM     0.0f
 #define WALL_CENTER_MAX_DEG           5.0f
-#define SIDE_WALL_NOMINAL_MM          0.0f    /* TODO: side sensor reading (mm) when centred; 0 = only centre between two walls */
+#define SIDE_WALL_NOMINAL_MM          69.0f   /* side sensor reading when centred (L 69, R 69 mm; 2026-11-27) */
 
 /* Front wall alignment: distance the front sensor reads when the mouse is centred in
- * a cell with a wall ahead. TODO: measure. */
-#define FRONT_WALL_CENTERED_MM        0.0f
+ * a cell with a wall ahead (measured 2026-11-27: 49 mm, raw ~1030 - well past the
+ * sensor's 20 mm peak, so the reading is unambiguous). */
+#define FRONT_WALL_CENTERED_MM        49.0f
 #define FRONT_WALL_MAX_CORRECTION_MM  40.0f
 
 /* Safety: abort the move (motors off) if tracking error grows past these. Catches

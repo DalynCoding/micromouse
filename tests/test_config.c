@@ -27,13 +27,15 @@ static void near(double got, double want, double tol)
 }
 
 /* 12 counts x 29.86 x 56/15 = 1337.7 counts per wheel turn; pi x 31 mm / that =
- * 0.07280 mm per count; 180 mm / that = 2472.5 counts per cell (DISTANCE_CAL 1.0). */
+ * 0.07280 mm per count; 262.89 mm cell / that = 3611.0 counts per cell
+ * (DISTANCE_CAL 1.0). */
 static void test_drivetrain_derived(void)
 {
     double scale = (double)DISTANCE_CAL;
     near((double)COUNTS_PER_WHEEL_REV, 1337.728, 0.01);
     near((double)MM_PER_COUNT, 0.0728021 * scale, 1e-6);
-    near((double)COUNTS_PER_CELL, 2472.46 / scale, 0.05);
+    near((double)CELL_SIZE_MM, 262.89, 1e-3);
+    near((double)COUNTS_PER_CELL, 3611.01 / scale, 0.05);
 }
 
 static void test_speeds_within_limits(void)

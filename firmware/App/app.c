@@ -23,7 +23,7 @@
 #include "maze/maze.h"
 #include "maze/planner.h"
 
-#define MAZE_STORAGE_VERSION 1u
+#define MAZE_STORAGE_VERSION 2u /* 2: 10 x 10 competition maze */
 
 /* Distance from the start position (back against the wall) to the centre of (0,0). */
 #define START_TO_CENTER_MM \
@@ -141,7 +141,7 @@ static bool search(target_t target)
         }
 
         motion_start_forward(CELL_SIZE_MM, SEARCH_SPEED_MM_S, SEARCH_ACCEL_MM_S2,
-                             CELL_SIZE_MM / 2.0f);
+                             CELL_SIZE_MM / 2.0f + WALL_SENSE_PAST_BOUNDARY_MM);
         while (motion_busy()) {
             control_heartbeat();
             led_update(board_millis());

@@ -1,7 +1,7 @@
 # Micromouse
 
-An autonomous maze-solving robot for the classic micromouse maze (16 × 16 cells, 180 mm
-pitch). It maps the maze with a floodfill search from the start corner to the four
+An autonomous maze-solving robot for a 10 × 10 competition maze (10 in corridors,
+≈0.35 in walls, ≈262.9 mm cell pitch). It maps the maze with a floodfill search from the start corner to the four
 centre cells, saves the map to flash, then makes fast runs along the shortest proven path.
 
 - **MCU:** STM32F411CEU6 "Black Pill" at 100 MHz (HAL, STM32CubeIDE)
@@ -37,8 +37,8 @@ docs/            setup notes, calibration logs
   `CLAUDE.md`). The Black Pill and the right DRV8838 were replaced on 2026-11-25.
 - Hardware tests passed: LED/Bluetooth, KEY button, both encoders, both motors (all
   direction signs set), gyro (sign confirmed, CCW = positive).
-- IR sensors work but saturate and leak light from LED to receiver: hardware fix
-  (heat shrink / barrier, lower receiver load resistors) and calibration are next.
+- IR sensors fixed (barriers, heat shrink, 1 kΩ receiver loads) and calibrated on
+  2026-11-27: per-sensor distance tables, wall thresholds, centred-in-cell readings.
 - Not yet run on hardware: distance calibration, closed-loop motion, the maze program.
 - The CubeMX project is in `firmware/`, with the `main.c` hooks and `App/` in the
   build. Its settings match [docs/cubemx-setup.md](docs/cubemx-setup.md) and it
@@ -46,8 +46,7 @@ docs/            setup notes, calibration logs
 - **Measured:** drivetrain (29.86:1 gearbox, 15 → 56 tooth gears, 31 mm tires: 1338
   counts per wheel turn, 0.0728 mm per count, ~430 mm/s no-load top speed).
 - **Still to measure:** distance calibration (`DISTANCE_CAL`), start-position offset,
-  IR calibration tables and
-  thresholds, PID gains and feed-forward. All are marked `TODO` in
+  PID gains and feed-forward. All are marked `TODO` in
   `firmware/App/config.h`. The maze program refuses to start until
   `MOUSE_BACK_TO_CENTER_MM` is set, but the hardware test modes work without it.
 

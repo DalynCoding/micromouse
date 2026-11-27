@@ -20,8 +20,10 @@
  * Cell boundary flag: a forward move can be given the distance of its first cell
  * boundary. Each time the measured distance passes a boundary (then every
  * CELL_SIZE_MM), the boundary counter increments. The planner uses this to update the
- * mouse position and read the walls of the cell it has just entered (the side sensors
- * are IR_SIDE_SENSOR_AHEAD_MM ahead of the centre, so they are inside the new cell).
+ * mouse position and read the walls of the cell it has just entered. The search puts
+ * the first boundary WALL_SENSE_PAST_BOUNDARY_MM past the real cell edge, so the front
+ * sensor is within range of the new cell's far wall and the side sensors (also
+ * IR_SIDE_SENSOR_AHEAD_MM ahead of the centre) are well inside the cell.
  *
  * Forward speeds are clamped to MAX_SPEED_MM_S.
  */

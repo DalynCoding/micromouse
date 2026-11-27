@@ -14,27 +14,56 @@ typedef struct {
 
 /*
  * Calibration tables: raw (on - off) ADC counts -> distance in mm, sorted by raw
- * DESCENDING. PLACEHOLDER VALUES - TODO: measure each sensor in the maze with
- * TEST_MODE_IR at known distances (e.g. every 10 mm) and replace these.
+ * DESCENDING. Measured 2026-11-27 with TEST_MODE_IR (settle 30 us, receiver loads
+ * 1 kOhm, LED 22 Ohm), flat wall, distance from the sensor tips.
+ *
+ * Each table starts at the sensor's PEAK. Closer than the peak the reading falls
+ * again (the LED spot leaves the receiver's view), so a raw value cannot tell "very
+ * close" from "farther": readings at or above the first entry report its distance,
+ * and the firmware treats the peak distance as the minimum it can measure.
+ * Below-peak points, for reference only:
+ *     LEFT  10 mm 1168, 15 mm 2280      FRONT 10 mm 1120, 15 mm 1920
+ *     RIGHT 10 mm 3065
+ * Open space (no wall) reads 0 on all three.
  */
-static const ir_cal_point_t k_cal_side[] = {
-    { 3000, 10.0f },
-    { 1500, 20.0f },
-    {  800, 30.0f },
-    {  450, 45.0f },
-    {  250, 60.0f },
-    {  120, 90.0f },
-    {   50, 150.0f },
+static const ir_cal_point_t k_cal_left[] = {
+    { 2480,  20.0f },
+    { 1920,  30.0f },
+    { 1330,  40.0f },
+    {  910,  50.0f },
+    {  655,  60.0f },
+    {  397,  80.0f },
+    {  260, 100.0f },
+    {  169, 120.0f },
+    {   79, 150.0f },
+    {   34, 180.0f },
 };
 
 static const ir_cal_point_t k_cal_front[] = {
-    { 3000, 10.0f },
-    { 1500, 25.0f },
-    {  800, 40.0f },
-    {  400, 60.0f },
-    {  200, 90.0f },
-    {  100, 130.0f },
-    {   40, 200.0f },
+    { 2500,  20.0f },
+    { 1990,  30.0f },
+    { 1415,  40.0f },
+    {  995,  50.0f },
+    {  750,  60.0f },
+    {  469,  80.0f },
+    {  310, 100.0f },
+    {  230, 120.0f },
+    {  146, 150.0f },
+    {   86, 180.0f },
+};
+
+static const ir_cal_point_t k_cal_right[] = {
+    { 3346,  15.0f },
+    { 3260,  20.0f },
+    { 2540,  30.0f },
+    { 1695,  40.0f },
+    { 1150,  50.0f },
+    {  880,  60.0f },
+    {  533,  80.0f },
+    {  361, 100.0f },
+    {  274, 120.0f },
+    {  174, 150.0f },
+    {  117, 180.0f },
 };
 
 #define CAL_LEN(t) ((int)(sizeof(t) / sizeof((t)[0])))
@@ -150,23 +179,31 @@ static float interpolate(const ir_cal_point_t *t, int n, int16_t raw)
     return t[n - 1].mm; /* beyond the table: report the maximum range */
 }
 
+float ir_raw_to_mm(ir_id_t id, int16_t raw)
+{
+    switch (id) {
+    case IR_LEFT:  return interpolate(k_cal_left,  CAL_LEN(k_cal_left),  raw);
+    case IR_FRONT: return interpolate(k_cal_front, CAL_LEN(k_cal_front), raw);
+    case IR_RIGHT: return interpolate(k_cal_right, CAL_LEN(k_cal_right), raw);
+    default:       return 0.0f;
+    }
+}
+
+bool ir_raw_is_wall(ir_id_t id, int16_t raw)
+{
+    if (id >= IR_COUNT || raw <= 0) {
+        return false;
+    }
+    float max_mm = (id == IR_FRONT) ? IR_FRONT_WALL_MAX_MM : IR_SIDE_WALL_MAX_MM;
+    return ir_raw_to_mm(id, raw) < max_mm;
+}
+
 float ir_sensor_mm(ir_id_t id)
 {
-    if (id >= IR_COUNT) {
-        return 0.0f;
-    }
-    if (id == IR_FRONT) {
-        return interpolate(k_cal_front, CAL_LEN(k_cal_front), s_raw[id]);
-    }
-    return interpolate(k_cal_side, CAL_LEN(k_cal_side), s_raw[id]);
+    return (id < IR_COUNT) ? ir_raw_to_mm(id, s_raw[id]) : 0.0f;
 }
 
 bool ir_wall_present(ir_id_t id)
 {
-    if (id >= IR_COUNT) {
-        return false;
-    }
-    int16_t threshold = (id == IR_FRONT) ? IR_FRONT_WALL_THRESHOLD_RAW
-                                         : IR_SIDE_WALL_THRESHOLD_RAW;
-    return s_raw[id] > threshold;
+    return (id < IR_COUNT) && ir_raw_is_wall(id, s_raw[id]);
 }

@@ -1,8 +1,10 @@
 # Micromouse – project reference
 
-Autonomous maze-solving robot for a **classic micromouse maze** (16 × 16 cells, 180 mm
-cell pitch, 168 mm corridors, goal = the 4 centre cells, start = corner cell (0,0) facing
-north). This file is the source of truth for hardware facts and design decisions. If code
+Autonomous maze-solving robot for the **competition maze: 10 × 10 cells, 10 in (254 mm)
+open corridors between walls, walls ≈0.35 in (8.89 mm) thick → cell pitch ≈262.9 mm**
+(NOT the classic 16 × 16 / 180 mm maze). Goal = the 4 centre cells (4,4)–(5,5), start =
+corner cell (0,0) facing north. Centred in a cell, every wall face is 127 mm from the
+turning centre. This file is the source of truth for hardware facts and design decisions. If code
 and this file disagree, ask before changing either.
 
 ## Repository layout
@@ -36,7 +38,7 @@ docs/         notes, calibration logs
   - Gearmotor: Pololu **30:1 HPCB 6 V** micro metal gearmotor, exact ratio **29.86:1**.
   - Tire diameter: **31 mm**.
   - Derived: 12 × 29.86 × 56/15 ≈ **1338 counts per wheel turn**, π × 31 / 1338 ≈
-    **0.0728 mm per count**, ≈ **2472 counts per 180 mm cell**. `config.h` derives these
+    **0.0728 mm per count**, ≈ **3611 counts per 262.9 mm cell**. `config.h` derives these
     at compile time; `DISTANCE_CAL` trims them after `TEST_MODE_DIST_CAL`.
   - Top speed: Pololu rates the gearbox output at about 1000 RPM at 6 V → 1000 × 15/56 ≈
     268 wheel RPM → about **430 mm/s no-load**. Real speeds must stay well below that.
@@ -65,18 +67,26 @@ docs/         notes, calibration logs
   2N2222-type NPN (fitted parts are generic "2N2222 / A331" TO-92; a loose part measured
   on the bench is **E-B-C**, left to right with the flat face toward you, which matches
   the footprint: pad 1 square = E = GND) with **22 Ω from 5 V (≈150 mA pulses)**, and a TEFT4300 phototransistor
-  into an ADC pin (4.7 kΩ to GND, powered from 3.3 V). The KiCad files still say 33 Ω
-  (R2/R5/R8, ≈100 mA); the board was changed to 22 Ω on 2026-11-21. Side sensors sit
-  ≈40 mm ahead of the turning centre; the front sensor is at the nose (≈70 mm ahead).
+  into an ADC pin (**1 kΩ** to GND (R3/R6/R9), powered from 3.3 V). The KiCad files
+  still say 33 Ω (R2/R5/R8, ≈100 mA) and 4.7 kΩ: the board was changed to 22 Ω on
+  2026-11-21 and to 1 kΩ receiver loads on 2026-11-27. Each LED/receiver pair has black
+  heat shrink and a barrier between them (stops direct LED → receiver leakage).
+  **Geometry (KiCad, turning centre = PCB (210, 170), the centre of the 75 mm-radius
+  outline):** FRONT pads 70 mm ahead (board nose at 75 mm; tip ≈78 mm); LEFT/RIGHT pads
+  ≈37–48 mm ahead (≈41 mm average) and ≈52 mm out from the centreline (tips ≈58 mm).
   - **IR LEDs must only ever be pulsed** (≤ ~100 µs on). Never leave an emitter on: at
     22 Ω a stuck emitter puts ≈150 mA through the LED (above its 100 mA DC rating) and
     ≈0.5 W into the resistor. Do not halt the MCU with the debugger while IR sampling
     runs (it could stop mid-pulse). Confirm the 150 mA pulse against the SFH4545
     datasheet's pulse-current rating.
-  - Read sequence per sensor: ADC with LED off (ambient) → LED on → wait ~80 µs → ADC →
-    LED off → value = on − off.
-  - 4.7 kΩ source impedance: use a long ADC sampling time (≥ 84 cycles).
-  - Readings are nonlinear (rise steeply near walls): convert to mm with a calibration table.
+  - Read sequence per sensor: ADC with LED off (ambient) → LED on → wait ~30 µs
+    (`IR_LED_SETTLE_US`; the 1 kΩ load settles by ~20 µs) → ADC → LED off → value = on − off.
+  - Keep a long ADC sampling time (≥ 84 cycles).
+  - Readings are nonlinear: convert to mm with the per-sensor calibration tables in
+    `ir_sensors.c`. Each sensor's reading **peaks at 15–20 mm and falls again closer
+    in** (the LED spot leaves the receiver's view), so distances below the peak are
+    ambiguous and read as the peak distance. Centred in a cell: sides 69 mm, front 49 mm
+    – both past the peak.
 - **IMU:** Pololu LSM6DSO carrier on I2C1, 7-bit address **0x6B** (SA0 pulled high).
   WHO_AM_I (0x0F) = 0x6C. Gyro Z (OUTZ_L_G 0x26 / OUTZ_H_G 0x27) is used for heading.
   Verify register settings against the LSM6DSO datasheet. Calibrate gyro bias at startup
@@ -209,6 +219,25 @@ modes. If it recurs, check the IMU carrier's wiring and joints.
 `IMU_GYRO_Z_INVERT = 0` is confirmed; still readings steady. Next session: IR hardware
 fix (crosstalk + receiver gain), then IR calibration, `TEST_MODE_DIST_CAL`,
 `MOUSE_BACK_TO_CENTER_MM`, motion tuning.
+2026-11-27 – **IR fixed and calibrated.** RIGHT first: barrier + black heat shrink +
+receiver load 4.7 kΩ → 1 kΩ; no-wall reading fell from ≈780–1500 to 1–7, nothing pins at
+the top, and readings settle by 20–30 µs (`IR_LED_SETTLE_US` 80 → 30). Same change made on
+LEFT and FRONT; 22 Ω LED resistors kept (47 Ω not needed). Calibration (`TEST_MODE_IR`,
+flat wall, distance from the sensor tips, raw on − off):
+
+| mm | 10 | 15 | 20 | 30 | 40 | 50 | 60 | 80 | 100 | 120 | 150 | 180 | open |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| LEFT | 1168 | 2280 | 2480 | 1920 | 1330 | 910 | 655 | 397 | 260 | 169 | 79 | 34 | 0 |
+| FRONT | 1120 | 1920 | 2500 | 1990 | 1415 | 995 | 750 | 469 | 310 | 230 | 146 | 86 | 0 |
+| RIGHT | 3065 | 3346 | 3260 | 2540 | 1695 | 1150 | 880 | 533 | 361 | 274 | 174 | 117 | 0 |
+
+Per-sensor tables now in `ir_sensors.c` (starting at each peak). Centred in a real
+10 in cell: L 536 (69 mm), F 1032 (49 mm), R 717 (69 mm) → `SIDE_WALL_NOMINAL_MM = 69`,
+`FRONT_WALL_CENTERED_MM = 49`. Wall present: side < 120 mm, front < 170 mm. Maze geometry
+set to the competition maze (10 × 10, 262.9 mm pitch); walls are read
+`WALL_SENSE_PAST_BOUNDARY_MM` (40 mm) after entering a cell so the front sensor is
+≈140 mm from the far wall. The ST-Link connection is intermittent (SWD leads loose):
+fix the leads before motion tuning.
 
 ## Firmware architecture
 
