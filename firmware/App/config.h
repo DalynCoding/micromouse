@@ -34,7 +34,7 @@
 #define TEST_MODE_IR_DIAG        10  /* one emitter at a time, brighter, on/off ADC    */
 #define TEST_MODE_IR_SWEEP       11  /* IR readings at settle 10/20/30/50/80 us         */
 
-#define TEST_MODE                 TEST_MODE_IR
+#define TEST_MODE                 TEST_MODE_MOTION_TURN
 
 /* TEST_MODE_MOTORS: which side to drive. Only one DRV8838 is fitted during bring-up:
  * U1 drives the RIGHT motor, U2 the LEFT. An unfitted side is harmless (it just
@@ -42,13 +42,19 @@
 #define MOTOR_TEST_SIDE_LEFT      1
 #define MOTOR_TEST_SIDE_RIGHT     2
 #define MOTOR_TEST_SIDE_BOTH      3
-#define MOTOR_TEST_SIDE           MOTOR_TEST_SIDE_BOTH  /* set to the fitted side */
+#define MOTOR_TEST_SIDE           MOTOR_TEST_SIDE_BOTH   /* set to the fitted side */
 
 /* TEST_MODE_DIST_CAL: straight run on encoder distance + gyro heading only (no walls).
  * Needs both drivers. See DISTANCE_CAL for what to do with the result. */
 #define DIST_CAL_CELLS            5u      /* 5 x 262.9 mm = 1314 mm */
-#define DIST_CAL_SPEED_MM_S       150.0f
+#define DIST_CAL_SPEED_MM_S       100.0f  /* ~0.38 duty no-load at FWD_FF 0.0038 */
 #define DIST_CAL_ACCEL_MM_S2      500.0f
+
+/* TEST_MODE_MOTION_FORWARD: one cell at a speed the motors can reach with
+ * MOTOR_MAX_DUTY, recorded every 10 ms and printed after the stop. */
+#define MOTION_TEST_SPEED_MM_S    100.0f
+#define MOTION_TEST_ACCEL_MM_S2   500.0f
+#define MOTION_TEST_HOLD_MS       1000u
 
 /* Print interval for test modes. 9600 baud = ~960 characters/s, keep lines short. */
 #define TEST_PRINT_INTERVAL_MS    100u
@@ -111,7 +117,7 @@
  * (with the default 1.0 that is simply real / reported). Example: reported 900 mm,
  * real 912 mm -> 1.013. Tires wear and the effective diameter under load differs
  * from the measured one, so re-check it now and then. */
-#define DISTANCE_CAL                  1.0f
+#define DISTANCE_CAL                  1.018f /* 2026-11-27: full 1314 mm run, real 1340 / reported 1337.0 (x1.016) */
 
 /* Derived at compile time - do not edit, change the constants above instead.
  * With the values above: 1337.7 counts per wheel turn, 0.07280 mm per count,
@@ -133,7 +139,7 @@
 
 /* Distance from the back wall to the turning centre when the mouse is placed in the
  * start cell with its back touching the wall. Used for the first half-cell move. */
-#define MOUSE_BACK_TO_CENTER_MM       0.0f   /* TODO: measure on the assembled robot */
+#define MOUSE_BACK_TO_CENTER_MM       75.0f  /* KiCad: back edge of the 75 mm-radius outline; confirmed 2026-11-27 */
 
 /* Direction sign fixes. Find the right values with TEST_MODE_MOTORS and
  * TEST_MODE_ENCODERS: "forward" must make the robot drive forward and must make both
@@ -152,7 +158,7 @@
  * (MOTOR_NO_LOAD_SPEED_MM_S x 0.40, less under load): enough for the motor test, NOT
  * for DIST_CAL_SPEED_MM_S or SEARCH_SPEED_MM_S. Raise it (e.g. 0.6, later ~0.8) only
  * after TEST_MODE_MOTORS shows the right signs on both sides. */
-#define MOTOR_MAX_DUTY                0.40f
+#define MOTOR_MAX_DUTY                0.60f  /* raised 2026-11-27 for the first floor tests (signs verified 11-25) */
 #define MOTOR_TEST_DUTY               0.20f  /* TEST_MODE_MOTORS, ~85 mm/s no-load */
 
 /* ======================================================================== */
@@ -223,20 +229,34 @@
 #define FAST_ACCEL_MM_S2              2000.0f
 #define CREEP_SPEED_MM_S              80.0f   /* front wall alignment */
 
-#define TURN_SPEED_DEG_S              360.0f
-#define TURN_ACCEL_DEG_S2             2000.0f
+/* 360 deg/s would need ~314 mm/s at the wheels (track 100 mm), more than the motors
+ * give at MOTOR_MAX_DUTY. 180 deg/s = ~157 mm/s per wheel. */
+#define TURN_SPEED_DEG_S              180.0f
+#define TURN_ACCEL_DEG_S2             1000.0f
 
 /* Forward position PID: output is duty (fraction of full PWM). TODO tune. */
-#define FWD_KP_PER_MM                 0.004f
-#define FWD_KI_PER_MM_S               0.0f
+#define FWD_KP_PER_MM                 0.008f  /* 0.004 -> 0.008 (2026-11-27) */
+#define FWD_KI_PER_MM_S               0.04f   /* finishes the last mm against static friction (0.02 left 2.2 mm after 1 s) */
 #define FWD_KD_PER_MM_S               0.0001f
-#define FWD_FF_PER_MM_S               0.003f  /* measured 2026-11-21: left side, wheels up, 20 % duty -> 67 mm/s (0.00297). TODO recheck on the floor and with the right side */
+/* Feed-forward: duty = FWD_STATIC_DUTY (while the setpoint moves) + FWD_FF x speed.
+ * Recorded 1-cell run 2026-11-27 (floor, battery): 0.27 duty holds 100 mm/s, and the
+ * mouse stays stuck below ~0.09-0.10 duty (static friction). Wheels up, 0.20 duty ->
+ * ~60 mm/s fits the same line. The old single 0.0038 ran the mouse 27 mm ahead. */
+#define FWD_STATIC_DUTY               0.09f
+#define FWD_FF_PER_MM_S               0.0018f
 
 /* Rotation (heading) PID: output is duty difference. TODO tune. */
-#define ROT_KP_PER_DEG                0.006f
-#define ROT_KI_PER_DEG_S              0.0f
+#define ROT_KP_PER_DEG                0.015f  /* 0.006 -> 0.015 (2026-11-27): turns stuck 5-15 deg off */
+#define ROT_KI_PER_DEG_S              0.08f   /* breaks the ~0.12-0.2 duty pivot static friction */
 #define ROT_KD_PER_DEG_S              0.0002f
-#define ROT_FF_PER_DEG_S              0.0f    /* TODO: rotation feed-forward, measure */
+/* Rotation feed-forward, same form as forward: ROT_STATIC_DUTY while the setpoint
+ * turns + ROT_FF x deg/s. FIRST GUESS (2026-11-27): 1 deg/s = 0.87 mm/s at each wheel
+ * (track 100 mm) x 0.0018 forward ff = 0.0016; pivoting scrubs the tires sideways, so
+ * the static part is guessed above the forward 0.09. Tune from the recorded turn test. */
+#define ROT_STATIC_DUTY               0.12f
+#define ROT_FF_PER_DEG_S              0.0021f /* 0.0016 lagged up to 9.6 deg; turn needed ~0.49 duty at 180 deg/s */
+/* Forward position hold during pivots: P only, capped (rotation has priority). */
+#define FWD_HOLD_IN_TURN_MAX_DUTY     0.08f
 
 /* Wall-centring on straights: heading correction (deg) per mm of off-centre error.
  * 0 = disabled. TODO: enable after IR calibration. */
@@ -254,7 +274,9 @@
  * wrong motor/encoder/gyro signs on the first runs. */
 #define MOTION_MAX_FWD_ERROR_MM       60.0f
 #define MOTION_MAX_ROT_ERROR_DEG      45.0f
-#define MOTION_TIMEOUT_MS             10000u
+/* Move timeout: turns get MOTION_TIMEOUT_MS; forward moves get twice their planned
+ * time plus MOTION_TIMEOUT_MS (a fixed 10 s cut off the 1.3 m DIST_CAL run). */
+#define MOTION_TIMEOUT_MS             5000u
 
 /* ======================================================================== */
 /*  Storage                                                                 */

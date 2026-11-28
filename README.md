@@ -39,16 +39,16 @@ docs/            setup notes, calibration logs
   direction signs set), gyro (sign confirmed, CCW = positive).
 - IR sensors fixed (barriers, heat shrink, 1 kΩ receiver loads) and calibrated on
   2026-11-27: per-sensor distance tables, wall thresholds, centred-in-cell readings.
-- Not yet run on hardware: distance calibration, closed-loop motion, the maze program.
+- Distance calibrated and closed-loop motion tuned on 2026-11-27: 1-cell forward move
+  within 3 mm, 90° pivots within 1° (see the log in `CLAUDE.md`).
+- Not yet run on hardware: wall centring, the maze program.
 - The CubeMX project is in `firmware/`, with the `main.c` hooks and `App/` in the
   build. Its settings match [docs/cubemx-setup.md](docs/cubemx-setup.md) and it
   compiles with 0 errors / 0 warnings.
 - **Measured:** drivetrain (29.86:1 gearbox, 15 → 56 tooth gears, 31 mm tires: 1338
   counts per wheel turn, 0.0728 mm per count, ~430 mm/s no-load top speed).
-- **Still to measure:** distance calibration (`DISTANCE_CAL`), start-position offset,
-  PID gains and feed-forward. All are marked `TODO` in
-  `firmware/App/config.h`. The maze program refuses to start until
-  `MOUSE_BACK_TO_CENTER_MM` is set, but the hardware test modes work without it.
+- **Still to tune:** wall-centring gain (`WALL_CENTER_KP_DEG_PER_MM`, 0 = off) and
+  higher search / fast-run speeds.
 
 ## Building
 
@@ -155,10 +155,12 @@ stream results at 10 Hz or less. Keep using the bench supply until step 10.
 | 7 | `TEST_MODE_GYRO` | Keep still for 1.5 s, then turn the robot 90° left by hand. | Bias is printed; heading reads about **+90** (else flip `IMU_GYRO_Z_INVERT`); drift is small when still. |
 | 8 | *(hardware)* | Reinstall or replace the second DRV8838, **checking its orientation** (CLAUDE.md), then repeat the power check. | Rails correct, no rail near 0.8 V. |
 | 9 | `TEST_MODE_MOTORS`, `BOTH` | Wheels off the ground. | Both sides pass as in step 5, and no `WARNING: … encoder moved` (that means swapped cables). |
-| 10 | `TEST_MODE_DIST_CAL` | Robot on a flat floor, mark the start. Set `FWD_FF_PER_MM_S` and raise `MOTOR_MAX_DUTY` first if the test prints warnings. Keep still during the 2 s countdown; it drives `DIST_CAL_CELLS` (5 = 900 mm) at 150 mm/s using encoder distance and gyro heading only. | Prints the distance it thinks it travelled. **Measure the real distance; `DISTANCE_CAL` = real ÷ reported** (multiply the current value if it is not 1.0). Repeat until they agree within a few mm. |
-| 11 | *(power)* | Switch to the LiPo: **check that red lands on the square pad (BT1 pin 1) first.** The board has no reverse-polarity protection. | Same behaviour as on the bench supply. |
+| 10 | `TEST_MODE_DIST_CAL` | Robot on a flat floor, mark the start. Set `FWD_FF_PER_MM_S` and raise `MOTOR_MAX_DUTY` first if the test prints warnings. Press KEY, then keep still during the countdown; it drives `DIST_CAL_CELLS` (5 = 1314 mm) at 100 mm/s using encoder distance and gyro heading only. | Prints the distance it thinks it travelled. **Measure the real distance; `DISTANCE_CAL` = real ÷ reported** (multiply the current value if it is not 1.0). Repeat until they agree within a few mm. |
+| 11 | *(power)* | Switch to the LiPo: **check that red lands on the square pad (BT1 pin 1) first.** The board has no reverse-polarity protection. | Same behaviour as on the bench supply. Driving on the floor needs the LiPo: the bench supply's current limit stops the motors. |
 
-After that: `TEST_MODE_MOTION_TURN` / `_FORWARD` on the floor to tune the PID gains,
+After that: `TEST_MODE_MOTION_FORWARD` (1 cell) and `TEST_MODE_MOTION_TURN` (4 × 90°
+right) on the floor to tune the PID gains. Both wait for a KEY press and print a 10 ms
+recording of setpoint, position and duty after the move. Then wall centring,
 then set `TEST_MODE_NONE` for the full run: reset → 2 s countdown with fast LED blink
 (keep the robot still: gyro calibration) → search → return → save → fast runs.
 A fast-blinking LED (10 Hz) after that means an error; the reason is printed over

@@ -22,7 +22,7 @@
 #include "hw/led.h"
 
 #define TURN_SETTLE_DEG       2.0f
-#define TURN_SETTLE_MAX_MS    200u
+#define TURN_SETTLE_MAX_MS    500u
 #define OUTPUT_LIMIT_DUTY     1.0f  /* motors.c clamps to MOTOR_MAX_DUTY anyway */
 
 /* ---- state shared with the control tick ---- */
@@ -40,7 +40,24 @@ static volatile bool s_wall_centering = true;
 static volatile float s_fwd_err;
 static volatile float s_rot_err;
 static volatile uint32_t s_move_ms;
+static volatile uint32_t s_move_limit_ms = MOTION_TIMEOUT_MS;
+static float s_fwd_max_speed_mm_s = 1.0f;
 static const char *volatile s_fault_reason = "";
+
+/* move recorder */
+static motion_rec_t s_rec[MOTION_REC_MAX];
+static volatile uint16_t s_rec_n;
+static volatile bool s_rec_on;
+static uint16_t s_rec_div;
+static float s_rec_base_mm;
+static float s_rec_base_deg;
+
+static int16_t sat16(float v)
+{
+    if (v > 32767.0f)  return 32767;
+    if (v < -32768.0f) return -32768;
+    return (int16_t)lroundf(v);
+}
 
 static float heading_cw(void)
 {
@@ -99,7 +116,7 @@ bool motion_tick(float *left_duty, float *right_duty)
     profile_step(&s_rot, dt);
     if (running) {
         s_move_ms++;
-        if (s_move_ms > MOTION_TIMEOUT_MS) {
+        if (s_move_ms > s_move_limit_ms) {
             s_fault_reason = "move timeout";
             return false;
         }
@@ -133,10 +150,42 @@ bool motion_tick(float *left_duty, float *right_duty)
         return false;
     }
 
-    float fwd_out = FWD_FF_PER_MM_S * s_fwd.speed + pid_update(&s_fwd_pid, fwd_err, dt);
-    float rot_out = ROT_FF_PER_DEG_S * s_rot.speed + pid_update(&s_rot_pid, rot_err, dt);
+    float fwd_static = (s_fwd.speed > 1.0f) ? FWD_STATIC_DUTY
+                     : (s_fwd.speed < -1.0f) ? -FWD_STATIC_DUTY : 0.0f;
+    /* During a pivot the rotation has priority: the tires skid, so the forward
+     * position drifts a few mm. Holding it hard (integral, big output) takes the drive
+     * away from one side and stalls the turn (recorded 2026-11-27). */
+    bool turning = !s_rot.done;
+    if (turning) {
+        s_fwd_pid.integral = 0.0f;
+    }
+    float fwd_corr = pid_update(&s_fwd_pid, fwd_err, dt);
+    if (turning) {
+        if (fwd_corr > FWD_HOLD_IN_TURN_MAX_DUTY)  fwd_corr = FWD_HOLD_IN_TURN_MAX_DUTY;
+        if (fwd_corr < -FWD_HOLD_IN_TURN_MAX_DUTY) fwd_corr = -FWD_HOLD_IN_TURN_MAX_DUTY;
+    }
+    float fwd_out = fwd_static + FWD_FF_PER_MM_S * s_fwd.speed + fwd_corr;
+    float rot_static = (s_rot.speed > 1.0f) ? ROT_STATIC_DUTY
+                     : (s_rot.speed < -1.0f) ? -ROT_STATIC_DUTY : 0.0f;
+    float rot_out = rot_static + ROT_FF_PER_DEG_S * s_rot.speed +
+                    pid_update(&s_rot_pid, rot_err, dt);
     *left_duty = fwd_out + rot_out;
     *right_duty = fwd_out - rot_out;
+
+    if (s_rec_on && ++s_rec_div >= MOTION_REC_PERIOD_MS) {
+        s_rec_div = 0;
+        if (s_rec_n < MOTION_REC_MAX) {
+            motion_rec_t *r = &s_rec[s_rec_n];
+            r->set_01mm = sat16(10.0f * (s_fwd_base_mm + s_fwd.position - s_rec_base_mm));
+            r->pos_01mm = sat16(10.0f * (s_fwd_base_mm + dist - s_rec_base_mm));
+            r->vset_mm_s = sat16(s_fwd.speed);
+            r->fwd_milli = sat16(1000.0f * fwd_out);
+            r->rot_milli = sat16(1000.0f * rot_out);
+            r->rset_01deg = sat16(10.0f * (s_heading_target_cw + s_rot.position - s_rec_base_deg));
+            r->rpos_01deg = sat16(10.0f * (heading_cw() - s_rec_base_deg));
+            s_rec_n++;
+        }
+    }
 
     /* Re-base finished moves so the next move starts at 0. The setpoint stays at the
      * same absolute place, so the error is continuous. */
@@ -167,6 +216,7 @@ void motion_reset_controllers(void)
     s_heading_target_cw = 90.0f * roundf(heading_cw() / 90.0f);
     s_boundary_enabled = false;
     s_move_ms = 0;
+    s_move_limit_ms = MOTION_TIMEOUT_MS;
     s_fwd_err = 0.0f;
     s_rot_err = 0.0f;
 }
@@ -202,8 +252,19 @@ void motion_start_forward(float distance_mm, float max_speed_mm_s, float accel_m
     if (max_speed_mm_s > MAX_SPEED_MM_S) {
         max_speed_mm_s = MAX_SPEED_MM_S;
     }
+    if (max_speed_mm_s < 1.0f) {
+        max_speed_mm_s = 1.0f;
+    }
+    if (accel_mm_s2 < 1.0f) {
+        accel_mm_s2 = 1.0f;
+    }
+    /* Timeout scales with the move: twice the planned time plus MOTION_TIMEOUT_MS. */
+    float planned_s = fabsf(distance_mm) / max_speed_mm_s + max_speed_mm_s / accel_mm_s2;
+    uint32_t limit_ms = MOTION_TIMEOUT_MS + (uint32_t)(2000.0f * planned_s);
     uint32_t irq = board_critical_enter();
     profile_start(&s_fwd, distance_mm, max_speed_mm_s, 0.0f, accel_mm_s2, 0.0f);
+    s_fwd_max_speed_mm_s = max_speed_mm_s;
+    s_move_limit_ms = limit_ms;
     s_boundary_enabled = (first_boundary_mm >= 0.0f);
     s_next_boundary_mm = first_boundary_mm;
     s_boundary_taken = s_boundary_count; /* forget stale boundaries */
@@ -215,6 +276,7 @@ void motion_extend_mm(float extra_mm)
 {
     uint32_t irq = board_critical_enter();
     profile_extend(&s_fwd, extra_mm);
+    s_move_limit_ms += (uint32_t)(2000.0f * fabsf(extra_mm) / s_fwd_max_speed_mm_s);
     board_critical_exit(irq);
 }
 
@@ -275,6 +337,7 @@ bool motion_turn(turn_t turn)
     profile_start(&s_rot, angle_cw, TURN_SPEED_DEG_S, 0.0f, TURN_ACCEL_DEG_S2, 0.0f);
     s_boundary_enabled = false;
     s_move_ms = 0;
+    s_move_limit_ms = MOTION_TIMEOUT_MS;
     board_critical_exit(irq);
 
     if (!motion_wait()) {
@@ -287,6 +350,14 @@ bool motion_turn(turn_t turn)
             return false;
         }
     }
+    /* Accept the pivot's skid: hold the forward position where the mouse ended up. */
+    irq = board_critical_enter();
+    if (s_fwd.done) {
+        s_fwd_base_mm = encoders_distance_mm();
+        profile_reset(&s_fwd);
+        pid_reset(&s_fwd_pid);
+    }
+    board_critical_exit(irq);
     return true;
 }
 
@@ -315,6 +386,23 @@ bool motion_stop_at_front_wall(void)
         return true;
     }
     return motion_forward_mm(err, CREEP_SPEED_MM_S, SEARCH_ACCEL_MM_S2);
+}
+
+void motion_record_start(void)
+{
+    uint32_t irq = board_critical_enter();
+    s_rec_n = 0;
+    s_rec_div = 0;
+    s_rec_base_mm = encoders_distance_mm();
+    s_rec_base_deg = heading_cw();
+    s_rec_on = true;
+    board_critical_exit(irq);
+}
+void motion_record_stop(void)                 { s_rec_on = false; }
+uint16_t motion_record_count(void)            { return s_rec_n; }
+const motion_rec_t *motion_record_get(uint16_t i)
+{
+    return (i < s_rec_n) ? &s_rec[i] : &s_rec[0];
 }
 
 void motion_set_wall_centering(bool enabled) { s_wall_centering = enabled; }

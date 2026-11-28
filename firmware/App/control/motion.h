@@ -79,6 +79,25 @@ void motion_start_forward(float distance_mm, float max_speed_mm_s, float accel_m
 /* Lengthen the running forward move (keep driving straight). */
 void motion_extend_mm(float extra_mm);
 
+/* Move recorder (tuning): while on, the control tick stores one sample every
+ * MOTION_REC_PERIOD_MS, up to MOTION_REC_MAX samples. Positions are relative to the
+ * encoder distance when recording started. */
+#define MOTION_REC_MAX        800u
+#define MOTION_REC_PERIOD_MS  10u
+typedef struct {
+    int16_t set_01mm;    /* forward setpoint, 0.1 mm */
+    int16_t pos_01mm;    /* measured forward position, 0.1 mm */
+    int16_t vset_mm_s;   /* setpoint speed, mm/s */
+    int16_t fwd_milli;   /* forward controller output, duty x 1000 (before clamp) */
+    int16_t rot_milli;   /* rotation controller output, duty x 1000 */
+    int16_t rset_01deg;  /* heading setpoint, 0.1 deg clockwise */
+    int16_t rpos_01deg;  /* measured heading (gyro), 0.1 deg clockwise */
+} motion_rec_t;
+void motion_record_start(void);
+void motion_record_stop(void);
+uint16_t motion_record_count(void);
+const motion_rec_t *motion_record_get(uint16_t i);
+
 /* True while a profile is running. */
 bool motion_busy(void);
 

@@ -534,8 +534,29 @@ static void warn_forward_speed(float speed_mm_s)
 }
 
 /* Countdown + gyro calibration for the motion tests. Returns true when ready. */
+/* Motion tests do not start on their own: flashing or reset would otherwise drive the
+ * robot off the bench. Press and RELEASE KEY to start; the gyro calibration and the
+ * countdown run from the release (hands off the robot by then). */
 static bool motion_test_ready(uint32_t now)
 {
+    if (s_phase == -3) {
+        printf("motion test: place the robot, then press and release KEY to start\n");
+        led_set_pattern(LED_PATTERN_SLOW);
+        s_phase = -2;
+        return false;
+    }
+    if (s_phase == -2) {
+        static bool pressed;
+        bool down = (button_level() == (uint8_t)BUTTON_PRESSED_LEVEL);
+        if (down) {
+            pressed = true;
+        } else if (pressed) {
+            printf("starting: hands off, keep still (gyro calibration)\n");
+            s_t0_ms = now;
+            s_phase = -1;
+        }
+        return false;
+    }
     if (s_phase == -1) {
         if (!imu_ok()) {
             if (print_due(now, 1000u)) {
@@ -574,39 +595,124 @@ static void report_motion(const char *what, bool ok)
            f1(b, sizeof b, motion_rotation_error_deg()), f1(c, sizeof c, imu_heading_deg()));
 }
 
+/* Print one line, waiting for room in the Bluetooth buffer (keeps the heartbeat). */
+static void wait_tx_room(void)
+{
+    while (telemetry_pending() > 700u) {
+        control_heartbeat();
+        led_update(board_millis());
+    }
+}
+
+/* Format a value in tenths ("-12.3"). */
+static const char *tenths(char *buf, int n, int v)
+{
+    int m = (v < 0) ? -v : v;
+    snprintf(buf, (size_t)n, "%s%d.%d", (v < 0) ? "-" : "", m / 10, m % 10);
+    return buf;
+}
+
+/* Dump the move recorder: every 2nd sample (20 ms), times in ms, mm with 1 decimal. */
+static void print_motion_record(void)
+{
+    uint16_t n = motion_record_count();
+    printf("rec %u samples every %u ms\n", (unsigned)n, (unsigned)MOTION_REC_PERIOD_MS);
+    printf("t_ms,set_mm,pos_mm,err_mm,vset,fwd_duty_x1000,rot_duty_x1000\n");
+    for (uint16_t i = 0; i < n; i += 2) {
+        const motion_rec_t *r = motion_record_get(i);
+        char a[12], b[12], c[12];
+        wait_tx_room();
+        printf("%u,%s,%s,%s,%d,%d,%d\n", (unsigned)(i * MOTION_REC_PERIOD_MS),
+               tenths(a, sizeof a, r->set_01mm), tenths(b, sizeof b, r->pos_01mm),
+               tenths(c, sizeof c, r->set_01mm - r->pos_01mm), r->vset_mm_s,
+               r->fwd_milli, r->rot_milli);
+    }
+    wait_tx_room();
+    printf("rec end\n");
+}
+
 static void test_motion_forward(uint32_t now)
 {
     static bool announced;
     if (!announced) {
         announced = true;
-        warn_forward_speed(SEARCH_SPEED_MM_S);
+        char a[16], b[16];
+        printf("forward test: 1 cell (%s mm) at %s mm/s, recorded\n",
+               fmt(a, sizeof a, CELL_SIZE_MM, 1), fmt(b, sizeof b, MOTION_TEST_SPEED_MM_S, 0));
+        warn_forward_speed(MOTION_TEST_SPEED_MM_S);
     }
     if (s_done || !motion_test_ready(now)) {
         print_fault_once();
         return;
     }
-    bool ok = motion_forward_cells(1, SEARCH_SPEED_MM_S, SEARCH_ACCEL_MM_S2);
+    motion_set_wall_centering(false);
+    float d0 = encoders_distance_mm();
+    motion_record_start();
+    bool ok = motion_forward_cells(1, MOTION_TEST_SPEED_MM_S, MOTION_TEST_ACCEL_MM_S2);
+    if (ok) {
+        hold_ms(MOTION_TEST_HOLD_MS); /* watch the stop settle */
+    }
+    motion_record_stop();
+    float moved = encoders_distance_mm() - d0;
     report_motion("forward 1 cell", ok);
-    char a[16];
-    printf("encoders L %ld R %ld counts, avg %s mm\n", (long)encoders_left_counts(),
-           (long)encoders_right_counts(), f1(a, sizeof a, encoders_distance_mm()));
     motion_disable();
+    char a[16], b[16];
+    printf("moved %s mm (target %s), measure it from the start mark\n",
+           f1(a, sizeof a, moved), f1(b, sizeof b, CELL_SIZE_MM));
+    print_fault_once();
+    print_motion_record();
     led_set_pattern(ok ? LED_PATTERN_SLOW : LED_PATTERN_ERROR);
     s_done = true;
 }
 
+/* Dump the recorder for turns: heading setpoint/measured in degrees (CW positive). */
+static void print_turn_record(void)
+{
+    uint16_t n = motion_record_count();
+    printf("rec %u samples every %u ms\n", (unsigned)n, (unsigned)MOTION_REC_PERIOD_MS);
+    printf("t_ms,rset_deg,rpos_deg,rerr_deg,rot_duty_x1000,fwd_pos_mm,fwd_duty_x1000\n");
+    for (uint16_t i = 0; i < n; i += 2) {
+        const motion_rec_t *r = motion_record_get(i);
+        char a[12], b[12], c[12], d[12];
+        wait_tx_room();
+        printf("%u,%s,%s,%s,%d,%s,%d\n", (unsigned)(i * MOTION_REC_PERIOD_MS),
+               tenths(a, sizeof a, r->rset_01deg), tenths(b, sizeof b, r->rpos_01deg),
+               tenths(c, sizeof c, r->rset_01deg - r->rpos_01deg), r->rot_milli,
+               tenths(d, sizeof d, r->pos_01mm), r->fwd_milli);
+    }
+    wait_tx_room();
+    printf("rec end\n");
+}
+
 static void test_motion_turn(uint32_t now)
 {
+    static bool announced;
+    if (!announced) {
+        announced = true;
+        printf("turn test: 4 x 90 deg right pivots at %ld deg/s, recorded\n",
+               (long)TURN_SPEED_DEG_S);
+    }
     if (s_done || !motion_test_ready(now)) {
         print_fault_once();
         return;
     }
+    motion_set_wall_centering(false);
+    motion_record_start();
     bool ok = true;
     for (int i = 0; i < 4 && ok; i++) {
         ok = motion_turn(TURN_RIGHT);
-        report_motion("turn right", ok);
+        if (ok) {
+            hold_ms(300u); /* watch each turn settle */
+        }
     }
+    if (ok) {
+        hold_ms(500u);
+    }
+    motion_record_stop();
+    report_motion("4 right turns", ok);
     motion_disable();
+    print_fault_once();
+    print_turn_record();
     led_set_pattern(ok ? LED_PATTERN_SLOW : LED_PATTERN_ERROR);
     s_done = true;
 }
@@ -674,6 +780,10 @@ void hw_test_init(void)
     s_last_print_ms = s_t0_ms;
     s_counter = 0;
     s_phase = -1;
+#if TEST_MODE == TEST_MODE_MOTION_FORWARD || TEST_MODE == TEST_MODE_MOTION_TURN || \
+    TEST_MODE == TEST_MODE_DIST_CAL
+    s_phase = -3; /* wait for KEY before moving (motion_test_ready) */
+#endif
     s_done = false;
     led_set_pattern(LED_PATTERN_SLOW);
     printf("hardware test mode %d\n", TEST_MODE);

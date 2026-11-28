@@ -238,6 +238,25 @@ set to the competition maze (10 × 10, 262.9 mm pitch); walls are read
 `WALL_SENSE_PAST_BOUNDARY_MM` (40 mm) after entering a cell so the front sensor is
 ≈140 mm from the far wall. The ST-Link connection is intermittent (SWD leads loose):
 fix the leads before motion tuning.
+2026-11-27 – **distance calibrated, forward and turn motion tuned** (floor, LiPo – the
+bench supply's current limit stops the motors under load, so all driving tests run on
+the battery). `DISTANCE_CAL = 1.018` (5-cell `TEST_MODE_DIST_CAL`, real 1340 mm vs
+reported 1337 mm with a previous 1.016 trim; an earlier run was cut short by the fixed
+10 s move timeout, now 2 × planned time + 5 s). `MOUSE_BACK_TO_CENTER_MM = 75` confirmed.
+Measured on the floor: forward duty ≈ 0.09 static + 0.0018 per mm/s (one value 0.0038
+ran 27 mm ahead), pivot static friction ≈0.12–0.2 duty, pivots slide the mouse a few mm.
+Gains now: forward Kp 0.008 / Ki 0.04 / Kd 0.0001, rotation Kp 0.015 / Ki 0.08 /
+Kd 0.0002, rotation ff 0.12 static + 0.0021 per deg/s, turns 180 deg/s at 1000 deg/s²
+(360 deg/s needs more than `MOTOR_MAX_DUTY` 0.6). The forward loop is capped at
+±0.08 duty and its integral held during pivots, and re-based after each turn.
+`TEST_MODE_MOTION_FORWARD` (1 cell at 100 mm/s): tracks within 3 mm, stops ≈2 mm long.
+`TEST_MODE_MOTION_TURN` (4 × 90° right): overshoot ≈3° per turn, settles within 1°, ends
+at 359.7° (turn targets are absolute, so errors do not add up). Both tests wait for KEY
+and print a 10 ms recording (`motion_record_*`). **Right motor wires were loose at the
+motor itself** – pivots popped the connection open mid-turn (no counts, no drive);
+re-soldered, motor test passes (≈57 mm/s both ways). Next: wall centring
+(`WALL_CENTER_KP_DEG_PER_MM`), then raise speeds (real no-load top speed ≈250–330 mm/s,
+below `SEARCH_SPEED_MM_S`).
 
 ## Firmware architecture
 
