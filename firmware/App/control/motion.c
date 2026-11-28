@@ -37,6 +37,14 @@ static bool s_boundary_enabled;
 static volatile uint32_t s_boundary_count;
 static uint32_t s_boundary_taken;
 static volatile bool s_wall_centering = true;
+/* segment runs */
+static motion_seg_t s_segs[MOTION_MAX_SEGMENTS];
+static volatile uint8_t s_seg_count;
+static volatile uint8_t s_seg_next;
+static float s_seg_speed;              /* end speed of the segment being played */
+static volatile bool s_smooth;         /* a smooth (moving) turn is running */
+static float s_turn_offset_mm;         /* see motion_smooth_turn_offset_mm() */
+static float s_turn_arc_mm;            /* forward distance driven during a smooth turn */
 static float s_steer_deg; /* last wall-centring offset (recorder) */
 typedef struct {
     float avg_mm;          /* WALL_CENTER_FILTER_MS running average of the reading */
@@ -157,6 +165,77 @@ static float wall_edge_correction_mm(void)
     return 0.0f;
 }
 
+/* Start s_segs[s_seg_next] at the previous segment's end speed (tick context or with
+ * interrupts off). */
+static void start_segment(void)
+{
+    const motion_seg_t *g = &s_segs[s_seg_next];
+    float v0 = s_seg_speed;
+    float planned_s;
+    if (g->turn) {
+        float v = SMOOTH_TURN_SPEED_MM_S;
+        profile_start(&s_fwd, s_turn_arc_mm, v, v, SEARCH_ACCEL_MM_S2, v);
+        profile_start(&s_rot, (g->dir == TURN_LEFT) ? -90.0f : 90.0f,
+                      SMOOTH_TURN_RATE_DEG_S, 0.0f, SMOOTH_TURN_ACCEL_DEG_S2, 0.0f);
+        s_smooth = true;
+        s_seg_speed = v;
+        planned_s = s_turn_arc_mm / v;
+    } else {
+        float vmax = (g->max_speed_mm_s > MAX_SPEED_MM_S) ? MAX_SPEED_MM_S : g->max_speed_mm_s;
+        profile_start(&s_fwd, g->distance_mm, vmax, g->end_speed_mm_s, g->accel_mm_s2, v0);
+        s_fwd_max_speed_mm_s = vmax;
+        s_seg_speed = g->end_speed_mm_s;
+        planned_s = g->distance_mm / vmax + vmax / g->accel_mm_s2;
+    }
+    s_boundary_enabled = false;
+    s_move_ms = 0;
+    s_move_limit_ms = MOTION_TIMEOUT_MS + (uint32_t)(2000.0f * planned_s);
+    s_seg_next++;
+}
+
+bool motion_run_segments(const motion_seg_t *segs, uint8_t n)
+{
+    if (control_get_mode() != CONTROL_MODE_MOTION || n == 0 || n > MOTION_MAX_SEGMENTS) {
+        return false;
+    }
+    for (uint8_t i = 0; i < n; i++) {
+        s_segs[i] = segs[i];
+    }
+    uint32_t irq = board_critical_enter();
+    s_seg_count = n;
+    s_seg_next = 0;
+    s_seg_speed = 0.0f;
+    start_segment();
+    board_critical_exit(irq);
+    return true;
+}
+
+uint8_t motion_segment_index(void)
+{
+    uint8_t next = s_seg_next;
+    bool playing = !s_fwd.done || !s_rot.done;
+    return (playing && next > 0) ? (uint8_t)(next - 1) : next;
+}
+
+float motion_smooth_turn_offset_mm(void) { return s_turn_offset_mm; }
+
+/* Where a smooth turn ends up: simulate the turn profile at constant speed. */
+static void compute_smooth_turn(void)
+{
+    profile_t p;
+    profile_start(&p, 90.0f, SMOOTH_TURN_RATE_DEG_S, 0.0f, SMOOTH_TURN_ACCEL_DEG_S2, 0.0f);
+    float x = 0.0f;
+    uint32_t steps = 0;
+    const float v = SMOOTH_TURN_SPEED_MM_S;
+    while (!p.done && steps < 10000u) {
+        profile_step(&p, CONTROL_DT_S);
+        x += v * cosf(p.position * (3.14159265f / 180.0f)) * CONTROL_DT_S;
+        steps++;
+    }
+    s_turn_arc_mm = v * CONTROL_DT_S * (float)steps;
+    s_turn_offset_mm = x; /* symmetric profile: forward and sideways offsets are equal */
+}
+
 bool motion_tick(float *left_duty, float *right_duty)
 {
     const float dt = CONTROL_DT_S;
@@ -224,7 +303,7 @@ bool motion_tick(float *left_duty, float *right_duty)
     /* During a pivot the rotation has priority: the tires skid, so the forward
      * position drifts a few mm. Holding it hard (integral, big output) takes the drive
      * away from one side and stalls the turn (recorded 2026-11-27). */
-    bool turning = !s_rot.done;
+    bool turning = !s_rot.done && !s_smooth; /* pivot */
     if (turning) {
         s_fwd_pid.integral = 0.0f;
     }
@@ -235,8 +314,9 @@ bool motion_tick(float *left_duty, float *right_duty)
     }
     float fwd_out = fwd_static + FWD_FF_PER_MM_S * s_fwd.speed +
                     FWD_ACCEL_FF_PER_MM_S2 * s_fwd.accel_now + fwd_corr;
-    float rot_static = (s_rot.speed > 1.0f) ? ROT_STATIC_DUTY
-                     : (s_rot.speed < -1.0f) ? -ROT_STATIC_DUTY : 0.0f;
+    float rot_static_duty = s_smooth ? SMOOTH_ROT_STATIC_DUTY : ROT_STATIC_DUTY;
+    float rot_static = (s_rot.speed > 1.0f) ? rot_static_duty
+                     : (s_rot.speed < -1.0f) ? -rot_static_duty : 0.0f;
     float rot_out = rot_static + ROT_FF_PER_DEG_S * s_rot.speed +
                     ROT_ACCEL_FF_PER_DEG_S2 * s_rot.accel_now +
                     pid_update(&s_rot_pid, rot_err, dt);
@@ -296,11 +376,21 @@ bool motion_tick(float *left_duty, float *right_duty)
         s_heading_target_cw += s_rot.distance;
         profile_reset(&s_rot);
     }
+    if (s_rot.done) {
+        s_smooth = false;
+    }
+    /* segment runs: start the next segment in the tick the previous one ends */
+    if (s_fwd.done && s_rot.done && s_seg_next < s_seg_count) {
+        start_segment();
+    }
     return true;
 }
 
 void motion_reset_controllers(void)
 {
+    s_seg_count = 0;
+    s_seg_next = 0;
+    s_smooth = false;
     pid_init(&s_fwd_pid, FWD_KP_PER_MM, FWD_KI_PER_MM_S, FWD_KD_PER_MM_S,
              0.2f, OUTPUT_LIMIT_DUTY);
     pid_init(&s_rot_pid, ROT_KP_PER_DEG, ROT_KI_PER_DEG_S, ROT_KD_PER_DEG_S,
@@ -308,10 +398,13 @@ void motion_reset_controllers(void)
     profile_reset(&s_fwd);
     profile_reset(&s_rot);
     s_fwd_base_mm = encoders_distance_mm();
-    /* Snap the heading target to the nearest multiple of 90 degrees. The gyro heading
-     * was zeroed facing north by the start-up calibration, so this keeps the target
-     * aligned with the maze grid when motion is re-enabled between runs. */
-    s_heading_target_cw = 90.0f * roundf(heading_cw() / 90.0f);
+    /* Snap the heading target to the nearest maze direction. The gyro heading was zeroed
+     * facing north by the start-up calibration; the wall-centring trim has since
+     * learned how far the gyro has drifted from the walls, so keep that offset and snap
+     * relative to it. Snapping to plain multiples of 90 dropped a 15.6 deg trim before
+     * a fast run and the mouse turned into a wall (2026-11-28). */
+    float trim = s_heading_target_cw - 90.0f * roundf(s_heading_target_cw / 90.0f);
+    s_heading_target_cw = trim + 90.0f * roundf((heading_cw() - trim) / 90.0f);
     s_boundary_enabled = false;
     s_move_ms = 0;
     s_move_limit_ms = MOTION_TIMEOUT_MS;
@@ -325,6 +418,7 @@ void motion_init(void)
 {
     profile_reset(&s_fwd);
     profile_reset(&s_rot);
+    compute_smooth_turn();
     s_boundary_count = 0;
     s_boundary_taken = 0;
     s_fault_reason = "";
@@ -381,7 +475,8 @@ void motion_extend_mm(float extra_mm)
 bool motion_busy(void)
 {
     /* volatile reads: the control tick finishes the profiles */
-    return !*(volatile bool *)&s_fwd.done || !*(volatile bool *)&s_rot.done;
+    return !*(volatile bool *)&s_fwd.done || !*(volatile bool *)&s_rot.done ||
+           s_seg_next < s_seg_count;
 }
 
 bool motion_take_boundary(void)
@@ -471,9 +566,20 @@ bool motion_end_at_front_wall(void)
         return false;
     }
     float remaining = profile_remaining(&s_fwd);
-    float v = fabsf(s_fwd.speed);
-    float min_remaining = v * v / (2.0f * s_fwd.accel) + 2.0f;
-    float target = (to_centre > min_remaining) ? to_centre : min_remaining;
+    float target = to_centre;
+    if (to_centre < remaining) {
+        /* Shorter: never closer than the braking distance, and never longer than the
+         * move already is. (With a +2 mm margin re-applied on every reading the end
+         * kept moving out ahead of the mouse and it never braked - 2026-11-28.) */
+        float v = fabsf(s_fwd.speed);
+        float braking = v * v / (2.0f * s_fwd.accel);
+        if (target < braking) {
+            target = braking;
+        }
+        if (target > remaining) {
+            target = remaining;
+        }
+    }
     float extra = target - remaining;
     if (extra > FRONT_WALL_MAX_CORRECTION_MM)  extra = FRONT_WALL_MAX_CORRECTION_MM;
     if (extra < -FRONT_WALL_MAX_CORRECTION_MM) extra = -FRONT_WALL_MAX_CORRECTION_MM;
@@ -503,7 +609,7 @@ bool motion_stop_at_front_wall(void)
     float err = ir_sensor_mm(IR_FRONT) - FRONT_WALL_CENTERED_MM;
     if (err > FRONT_WALL_MAX_CORRECTION_MM)  err = FRONT_WALL_MAX_CORRECTION_MM;
     if (err < -FRONT_WALL_MAX_CORRECTION_MM) err = -FRONT_WALL_MAX_CORRECTION_MM;
-    if (fabsf(err) < 1.0f) {
+    if (fabsf(err) < FRONT_WALL_ALIGN_TOLERANCE_MM) {
         return true;
     }
     return motion_forward_mm(err, CREEP_SPEED_MM_S, SEARCH_ACCEL_MM_S2);

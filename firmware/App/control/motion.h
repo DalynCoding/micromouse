@@ -87,6 +87,29 @@ void motion_start_forward(float distance_mm, float max_speed_mm_s, float accel_m
 /* Lengthen the running forward move (keep driving straight). */
 void motion_extend_mm(float extra_mm);
 
+/* Segment runs (fast runs with smooth turns): a list of straights and smooth 90 deg
+ * turns played back by the control tick without stopping in between - each segment
+ * starts in the tick the previous one ends, at the previous segment's end speed.
+ * A turn segment drives SMOOTH_TURN_SPEED_MM_S while the heading turns 90 deg; the
+ * straight before it must end at that speed, motion_smooth_turn_offset_mm() before
+ * the corner cell's centre. */
+#define MOTION_MAX_SEGMENTS 64u
+typedef struct {
+    bool turn;            /* true = smooth turn, false = straight */
+    turn_t dir;           /* turn: TURN_LEFT or TURN_RIGHT */
+    float distance_mm;    /* straight */
+    float max_speed_mm_s; /* straight */
+    float end_speed_mm_s; /* straight: speed at its end (next segment starts at it) */
+    float accel_mm_s2;    /* straight */
+} motion_seg_t;
+/* Start playing `n` segments (copied). Use motion_busy()/motion_wait() to follow. */
+bool motion_run_segments(const motion_seg_t *segs, uint8_t n);
+/* Index of the segment being played (0-based), n when all are done. */
+uint8_t motion_segment_index(void);
+/* Distance before the corner cell's centre where a smooth turn starts (= distance past
+ * the centre, along the new direction, where it ends), from the turn profile. */
+float motion_smooth_turn_offset_mm(void);
+
 /* Move recorder (tuning): while on, the control tick stores one sample every
  * MOTION_REC_PERIOD_MS, up to MOTION_REC_MAX samples. Positions are relative to the
  * encoder distance when recording started. */

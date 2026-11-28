@@ -42,14 +42,16 @@ docs/            setup notes, calibration logs
 - Distance calibrated and closed-loop motion tuned on 2026-11-27: 1-cell forward move
   within 3 mm, 90° pivots within 1° (see the log in `CLAUDE.md`).
 - Wall centring and the maze program run on hardware (2026-11-27/28): search to the
-  goal and back at 300 mm/s with the shortest path proven; fast runs at 340 mm/s not
-  yet completed (see the log in `CLAUDE.md`).
+  goal and back at 300 mm/s with the shortest path proven, then fast runs at 340 mm/s
+  with smooth 240 mm/s turns (20.3 s for 22 cells in the practice maze; see the log in
+  `CLAUDE.md`).
 - The CubeMX project is in `firmware/`, with the `main.c` hooks and `App/` in the
   build. Its settings match [docs/cubemx-setup.md](docs/cubemx-setup.md) and it
   compiles with 0 errors / 0 warnings.
 - **Measured:** drivetrain (29.86:1 gearbox, 15 → 56 tooth gears, 31 mm tires: 1338
   counts per wheel turn, 0.0728 mm per count, ~430 mm/s no-load top speed).
-- **Still to do:** complete fast runs at 340 mm/s; watch the heading trim (gyro drift).
+- **Still to do:** position landmarks (wall ends) inside fast runs; the motion-induced
+  gyro drift (absorbed by the wall trim for now).
 
 ## Building
 

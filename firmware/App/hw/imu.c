@@ -31,6 +31,7 @@ static volatile float s_rate_dps;
 static volatile float s_heading_deg;
 static volatile float s_bias_dps;
 static volatile bool s_calibrating;
+static volatile bool s_cal_keep_heading; /* re-measure the bias without zeroing heading */
 static volatile uint32_t s_errors;
 static volatile uint32_t s_consecutive_errors;
 static volatile bool s_lost;          /* set by the tick, cleared by imu_service() */
@@ -124,7 +125,7 @@ void imu_update(void)
     }
     s_consecutive_errors = 0;
     int16_t raw = (int16_t)((uint16_t)b[0] | ((uint16_t)b[1] << 8));
-    float dps = (float)raw * (IMU_GYRO_SENS_MDPS_PER_LSB / 1000.0f);
+    float dps = (float)raw * (IMU_GYRO_SENS_MDPS_PER_LSB * IMU_GYRO_SCALE_CAL / 1000.0f);
     if (IMU_GYRO_Z_INVERT) {
         dps = -dps;
     }
@@ -134,7 +135,9 @@ void imu_update(void)
         s_cal_count++;
         if (s_cal_count >= IMU_CALIB_SAMPLES) {
             s_bias_dps = s_cal_sum / (float)s_cal_count;
-            s_heading_deg = 0.0f;
+            if (!s_cal_keep_heading) {
+                s_heading_deg = 0.0f;
+            }
             s_calibrating = false;
         }
         s_rate_dps = dps - s_bias_dps;
@@ -149,7 +152,16 @@ void imu_start_calibration(void)
 {
     s_cal_sum = 0.0f;
     s_cal_count = 0;
+    s_cal_keep_heading = false;
     s_calibrating = true; /* set last: the control tick starts accumulating now */
+}
+
+void imu_recalibrate_bias(void)
+{
+    s_cal_sum = 0.0f;
+    s_cal_count = 0;
+    s_cal_keep_heading = true;
+    s_calibrating = true;
 }
 
 bool imu_calibrating(void)     { return s_calibrating; }

@@ -161,6 +161,22 @@ static void print_pose(const char *what)
     printf("%s (%u,%u) %c\n", what, s_pose.x, s_pose.y, dir_to_char(s_pose.heading));
 }
 
+/* While a move is braking toward a front wall: re-aim its end on every fresh front
+ * reading (they get better as the wall gets closer), so the move itself stops at
+ * FRONT_WALL_CENTERED_MM. A single early correction left the mouse a few mm off and
+ * motion_stop_at_front_wall() then crept the rest of the way (2026-11-28). */
+static void track_front_wall(uint32_t *last_cycle)
+{
+    uint32_t c = ir_sensors_cycle_count();
+    if (c == *last_cycle) {
+        return;
+    }
+    *last_cycle = c;
+    if (ir_wall_present(IR_FRONT) && ir_sensor_mm(IR_FRONT) < FRONT_TRACK_MAX_MM) {
+        motion_end_at_front_wall();
+    }
+}
+
 /*
  * Floodfill search from the centre of the current cell to `target`.
  *
@@ -199,7 +215,12 @@ static bool search(target_t target)
 
         motion_start_forward(CELL_SIZE_MM, SEARCH_SPEED_MM_S, SEARCH_ACCEL_MM_S2,
                              CELL_SIZE_MM / 2.0f + WALL_SENSE_PAST_BOUNDARY_MM);
+        bool stopping_at_wall = false;
+        uint32_t ir_cycle = 0;
         while (motion_busy()) {
+            if (stopping_at_wall) {
+                track_front_wall(&ir_cycle);
+            }
             control_heartbeat();
             led_update(board_millis());
             if (control_faulted()) {
@@ -214,6 +235,7 @@ static bool search(target_t target)
                     motion_extend_mm(CELL_SIZE_MM); /* keep going straight */
                 } else if (wf) {
                     motion_end_at_front_wall(); /* stop on the wall, not the encoders */
+                    stopping_at_wall = true;
                 }
             }
         }
@@ -235,17 +257,108 @@ static bool fast_forward(uint16_t cells, float speed_mm_s)
     motion_start_forward(cells * CELL_SIZE_MM, speed_mm_s, FAST_ACCEL_MM_S2,
                          CELL_SIZE_MM / 2.0f + FAST_FRONT_CHECK_PAST_BOUNDARY_MM);
     uint16_t boundaries = 0;
+    bool last_cell = false;
+    uint32_t ir_cycle = 0;
     while (motion_busy()) {
         control_heartbeat();
         led_update(board_millis());
         if (control_faulted()) {
             return false;
         }
-        if (motion_take_boundary() && ++boundaries == cells && ir_wall_present(IR_FRONT)) {
-            motion_end_at_front_wall();
+        if (motion_take_boundary() && ++boundaries == cells) {
+            last_cell = true;
+            if (ir_wall_present(IR_FRONT)) {
+                motion_end_at_front_wall();
+            }
+        }
+        if (last_cell) {
+            track_front_wall(&ir_cycle);
         }
     }
     return motion_wait();
+}
+
+/* Print elapsed seconds since t0_ms as "label: 12.34 s". */
+static void print_time(const char *label, uint32_t t0_ms)
+{
+    uint32_t ms = board_millis() - t0_ms;
+    printf("%s: %lu.%02lu s\n", label, (unsigned long)(ms / 1000u),
+           (unsigned long)((ms % 1000u) / 10u));
+}
+
+static bool is_side_turn(const move_t *mv)
+{
+    return mv->type == MOVE_TURN_LEFT || mv->type == MOVE_TURN_RIGHT;
+}
+
+/* Fast run with smooth turns: the path is played as batches of straights joined by
+ * smooth turns (motion_run_segments), without stopping. A straight brakes to
+ * SMOOTH_TURN_SPEED_MM_S, the turn starts motion_smooth_turn_offset_mm() before the
+ * corner cell's centre (later by SMOOTH_TURN_ENTRY_TRIM_MM) and ends the same distance
+ * past it. Turns with no straight before and after them (the turn-around at the start)
+ * are pivots between batches. No front-wall corrections inside a batch. */
+static motion_seg_t s_fast_segs[MOTION_MAX_SEGMENTS];
+
+static bool run_path_smooth(const path_t *path, float speed_mm_s)
+{
+    const float x = motion_smooth_turn_offset_mm();
+    uint16_t i = 0;
+    while (i < path->count) {
+        const move_t *mv = &path->moves[i];
+        if (mv->type != MOVE_FORWARD) {
+            /* no straight before it in this batch: pivot in place */
+            dir_t d = (mv->type == MOVE_TURN_LEFT)    ? dir_left(s_pose.heading)
+                    : (mv->type == MOVE_TURN_RIGHT)   ? dir_right(s_pose.heading)
+                                                      : dir_opposite(s_pose.heading);
+            if (!turn_to(d, ir_wall_present(IR_FRONT))) {
+                return false;
+            }
+            i++;
+            continue;
+        }
+        uint8_t n = 0;
+        pose_t end = s_pose;
+        bool after_turn = false;
+        while (i < path->count && path->moves[i].type == MOVE_FORWARD &&
+               n + 2u <= MOTION_MAX_SEGMENTS) {
+            mv = &path->moves[i];
+            /* a smooth turn needs a straight after it */
+            bool turn_next = (i + 2u < path->count) && is_side_turn(&path->moves[i + 1u]) &&
+                             path->moves[i + 2u].type == MOVE_FORWARD;
+            float d = (float)mv->cells * CELL_SIZE_MM;
+            if (after_turn) {
+                d -= x;
+            }
+            if (turn_next) {
+                d -= x - SMOOTH_TURN_ENTRY_TRIM_MM;
+            }
+            if (d < 1.0f) {
+                d = 1.0f;
+            }
+            s_fast_segs[n++] = (motion_seg_t){
+                .turn = false, .distance_mm = d, .max_speed_mm_s = speed_mm_s,
+                .end_speed_mm_s = turn_next ? SMOOTH_TURN_SPEED_MM_S : 0.0f,
+                .accel_mm_s2 = FAST_ACCEL_MM_S2 };
+            end = pose_forward(end, mv->cells);
+            i++;
+            if (!turn_next) {
+                break;
+            }
+            bool left = (path->moves[i].type == MOVE_TURN_LEFT);
+            s_fast_segs[n++] = (motion_seg_t){ .turn = true,
+                                               .dir = left ? TURN_LEFT : TURN_RIGHT };
+            end.heading = left ? dir_left(end.heading) : dir_right(end.heading);
+            after_turn = true;
+            i++;
+        }
+        if (!motion_run_segments(s_fast_segs, n) || !motion_wait()) {
+            printf("failed in segment %u of %u\n", (unsigned)motion_segment_index(),
+                   (unsigned)n);
+            return false;
+        }
+        s_pose = end;
+    }
+    return true;
 }
 
 /* Drive a precomputed path (fast run). */
@@ -417,10 +530,12 @@ static void state_search_to_goal(void)
         return;
     }
     motion_record_start_ring(); /* dumped after an error */
+    uint32_t t0 = board_millis();
     if (!leave_start_wall() || !search(TARGET_GOAL)) {
         fail("search to goal failed");
         return;
     }
+    print_time("search to goal time", t0);
     if (APP_RUN_UNTIL == APP_UNTIL_GOAL) {
         motion_disable();
         print_maze();
@@ -436,10 +551,12 @@ static void state_search_to_start(void)
 {
     printf("search to start\n");
     print_maze();
+    uint32_t t0 = board_millis();
     if (!search(TARGET_START)) {
         fail("search to start failed");
         return;
     }
+    print_time("search to start time", t0);
     s_state = APP_SAVE;
 }
 
@@ -463,7 +580,19 @@ static void state_fast_run(void)
 {
     float speed = k_fast_speeds[s_fast_run_index];
     printf("fast run %d at %ld mm/s\n", s_fast_run_index + 1, (long)speed);
-    wait_ms(1000);
+    /* Motors are off here (save_maze): re-measure the gyro bias, keeping the heading.
+     * The bias drifts while the board warms up (~0.1 deg/s over a search, 2026-11-28). */
+    wait_ms(300);
+    long old_mdps = (long)(imu_bias_dps() * 1000.0f);
+    imu_recalibrate_bias();
+    while (imu_calibrating()) {
+        control_heartbeat();
+        led_update(board_millis());
+    }
+    char trim[12];
+    printf("gyro bias %ld -> %ld mdps, heading trim %s deg\n", old_mdps,
+           (long)(imu_bias_dps() * 1000.0f),
+           tenths_str(trim, sizeof trim, (int)(10.0f * motion_heading_trim_deg())));
 
     if (!motion_enable()) {
         fail("motion enable failed");
@@ -479,11 +608,14 @@ static void state_fast_run(void)
         return;
     }
     printf("path: %u moves, %u cells\n", s_path.count, s_path.cells);
-    if (!run_path(&s_path, speed)) {
+    uint32_t t0 = board_millis();
+    bool ran = FAST_SMOOTH_TURNS ? run_path_smooth(&s_path, speed) : run_path(&s_path, speed);
+    if (!ran) {
         fail("fast run failed");
         return;
     }
     print_pose("fast run reached");
+    print_time("fast run time", t0);
 
     /* back to the start at search speed, still mapping */
     if (!search(TARGET_START)) {

@@ -747,6 +747,143 @@ static void print_turn_record(void)
     printf("rec end\n");
 }
 
+/* Dump the recorder for smooth turns: forward set/measured, heading set/measured,
+ * side and front distances, controller outputs. */
+static void print_smooth_record(void)
+{
+    uint16_t n = motion_record_count();
+    printf("rec %u samples every %u ms\n", (unsigned)n, (unsigned)MOTION_REC_PERIOD_MS);
+    printf("t_ms,set_mm,pos_mm,hset_deg,head_deg,L_mm,F_mm,R_mm,fwd_x1000,rot_x1000\n");
+    for (uint16_t i = 0; i < n; i += 2) {
+        const motion_rec_t *r = motion_record_get(i);
+        char a[12], b[12], c[12], d[12], e[12], f[12], g[12];
+        wait_tx_room();
+        printf("%u,%s,%s,%s,%s,%s,%s,%s,%d,%d\n", (unsigned)(i * MOTION_REC_PERIOD_MS),
+               tenths(a, sizeof a, r->set_01mm), tenths(b, sizeof b, r->pos_01mm),
+               tenths(c, sizeof c, r->rset_01deg), tenths(d, sizeof d, r->rpos_01deg),
+               tenths(e, sizeof e, r->irl_01mm), tenths(f, sizeof f, r->irf_01mm),
+               tenths(g, sizeof g, r->irr_01mm), r->fwd_milli, r->rot_milli);
+    }
+    wait_tx_room();
+    printf("rec end\n");
+}
+
+static void test_smooth_turn(uint32_t now)
+{
+    static bool announced;
+    float off = motion_smooth_turn_offset_mm();
+    if (!announced) {
+        announced = true;
+        char a[16], b[16];
+        printf("smooth turn test: 1 cell, %s 90 deg at %s mm/s, 1 cell\n",
+               SMOOTH_TEST_TURN_RIGHT ? "right" : "left",
+               fmt(a, sizeof a, SMOOTH_TURN_SPEED_MM_S, 0));
+        printf("turn starts %s mm before the corner cell centre\n", f1(b, sizeof b, off));
+        printf("start centred in the cell before the corner of an L corridor\n");
+    }
+    if (s_done || !motion_test_ready(now)) {
+        print_fault_once();
+        return;
+    }
+    motion_set_wall_centering(true);
+    const float v = SMOOTH_TURN_SPEED_MM_S;
+    motion_seg_t segs[3] = {
+        { .turn = false, .distance_mm = CELL_SIZE_MM - off + SMOOTH_TURN_ENTRY_TRIM_MM,
+          .max_speed_mm_s = v, .end_speed_mm_s = v, .accel_mm_s2 = SEARCH_ACCEL_MM_S2 },
+        { .turn = true, .dir = SMOOTH_TEST_TURN_RIGHT ? TURN_RIGHT : TURN_LEFT },
+        { .turn = false, .distance_mm = CELL_SIZE_MM - off,
+          .max_speed_mm_s = v, .end_speed_mm_s = 0.0f, .accel_mm_s2 = SEARCH_ACCEL_MM_S2 },
+    };
+    motion_record_start();
+    bool ok = motion_run_segments(segs, 3) && motion_wait();
+    if (ok) {
+        hold_ms(MOTION_TEST_HOLD_MS);
+    }
+    motion_record_stop();
+    report_motion("smooth turn", ok);
+    motion_disable();
+    char a[16], b[16], c[16];
+    printf("end: L %s  F %s  R %s mm (centred: 69 / 49 / 69)\n",
+           f1(a, sizeof a, ir_sensor_mm(IR_LEFT)), f1(b, sizeof b, ir_sensor_mm(IR_FRONT)),
+           f1(c, sizeof c, ir_sensor_mm(IR_RIGHT)));
+    print_fault_once();
+    print_smooth_record();
+    led_set_pattern(ok ? LED_PATTERN_SLOW : LED_PATTERN_ERROR);
+    s_done = true;
+}
+
+/* Block until KEY is pressed and released (keeps the heartbeat and LED going). */
+static void wait_key_release(void)
+{
+    bool pressed = false;
+    for (;;) {
+        control_heartbeat();
+        led_update(board_millis());
+        bool down = (button_level() == (uint8_t)BUTTON_PRESSED_LEVEL);
+        if (down) {
+            pressed = true;
+        } else if (pressed) {
+            return;
+        }
+    }
+}
+
+/* GYRO_SCALE_TURNS pivots one way, then report the gyro's total. */
+static bool gyro_scale_set(turn_t dir, const char *name)
+{
+    float h0 = imu_heading_deg();
+    bool ok = true;
+    for (unsigned i = 0; i < GYRO_SCALE_TURNS && ok; i++) {
+        ok = motion_turn(dir);
+        if (ok) {
+            hold_ms(300u);
+        }
+    }
+    if (ok) {
+        hold_ms(500u);
+    }
+    char a[16], b[16];
+    float total = imu_heading_deg() - h0;
+    printf("%u %s turns %s: gyro says %s deg (commanded %s)\n", (unsigned)GYRO_SCALE_TURNS,
+           name, ok ? "done" : "FAILED", f1(a, sizeof a, total),
+           f1(b, sizeof b, (dir == TURN_LEFT ? 90.0f : -90.0f) * (float)GYRO_SCALE_TURNS));
+    return ok;
+}
+
+static void test_gyro_scale(uint32_t now)
+{
+    static bool announced;
+    if (!announced) {
+        announced = true;
+        printf("gyro scale test: %u right pivots, KEY, %u left pivots\n",
+               (unsigned)GYRO_SCALE_TURNS, (unsigned)GYRO_SCALE_TURNS);
+        printf("line the mouse up with a floor line first (mark its forward direction)\n");
+    }
+    if (s_done || !motion_test_ready(now)) {
+        print_fault_once();
+        return;
+    }
+    motion_set_wall_centering(false);
+    bool ok = gyro_scale_set(TURN_RIGHT, "right");
+    motion_disable();
+    if (ok) {
+        printf("measure the angle to the line now (too far or short of it?),\n"
+               "then press and release KEY for the left turns\n");
+        led_set_pattern(LED_PATTERN_SLOW);
+        wait_key_release();
+        hold_ms(1000u); /* hands off */
+        led_set_pattern(LED_PATTERN_ON);
+        ok = motion_enable() && gyro_scale_set(TURN_LEFT, "left");
+        motion_disable();
+        if (ok) {
+            printf("measure the angle again (relative to the line), done\n");
+        }
+    }
+    print_fault_once();
+    led_set_pattern(ok ? LED_PATTERN_SLOW : LED_PATTERN_ERROR);
+    s_done = true;
+}
+
 static void test_motion_turn(uint32_t now)
 {
     static bool announced;
@@ -844,7 +981,8 @@ void hw_test_init(void)
     s_counter = 0;
     s_phase = -1;
 #if TEST_MODE == TEST_MODE_MOTION_FORWARD || TEST_MODE == TEST_MODE_MOTION_TURN || \
-    TEST_MODE == TEST_MODE_DIST_CAL || TEST_MODE == TEST_MODE_WALL_CENTER
+    TEST_MODE == TEST_MODE_DIST_CAL || TEST_MODE == TEST_MODE_WALL_CENTER || \
+    TEST_MODE == TEST_MODE_GYRO_SCALE || TEST_MODE == TEST_MODE_SMOOTH_TURN
     s_phase = -3; /* wait for KEY before moving (motion_test_ready) */
 #endif
     s_done = false;
@@ -868,6 +1006,8 @@ void hw_test_run(void)
     case TEST_MODE_IR_DIAG:        test_ir_diag(now);        break;
     case TEST_MODE_IR_SWEEP:       test_ir_sweep(now);       break;
     case TEST_MODE_WALL_CENTER:    test_wall_center(now);    break;
+    case TEST_MODE_GYRO_SCALE:     test_gyro_scale(now);     break;
+    case TEST_MODE_SMOOTH_TURN:    test_smooth_turn(now);    break;
     default:                                                 break;
     }
 }

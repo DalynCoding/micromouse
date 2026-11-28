@@ -300,6 +300,28 @@ mouse crab). The trim now also runs while the offset is capped, and the trace pr
 the trim per cell (`trim x.x`). The wheel came loose again – thread-locker on all
 wheel nuts. If the trim still drifts by more than a few degrees, check gyro drift with
 `TEST_MODE_GYRO` on a warm board (still for 2 min).
+2026-11-28 (later) – **smooth turns in the fast runs; full sequence completes.** Bugs fixed:
+re-enabling motion (after the flash save) snapped the heading target to plain
+multiples of 90° and dropped a 15.6° wall trim, so fast run 1 turned into a wall – the
+snap now keeps the trim; the gyro bias is re-measured (heading kept) before each fast
+run – it stays within ~20 mdps, so the drift is **not** a bias change. Moves that stop at
+a front wall now re-aim on every front reading < 150 mm (`FRONT_TRACK_MAX_MM`, no more
+creep after the stop; alignment ignores < 3 mm); a first version never braked when the
+wall was closer than the braking distance (end re-pushed out each reading) – fixed.
+**Gyro:** `TEST_MODE_GYRO_SCALE` (12 × 90° each way) came up ~4° short both ways →
+`IMU_GYRO_SCALE_CAL 0.9963`. The wall trim still grows ~0.13° per cell driven (+ a bit
+per turn) while the stationary bias does not change → a motion-induced gyro drift
+(vibration or motor noise); the trim absorbs it while walls are visible. Untested idea:
+measure the gyro with the motors running wheels-up. **Smooth turns** (`FAST_SMOOTH_TURNS
+1`): segment runs (`motion_run_segments`) chain straights and 90° turns in the control
+tick at speed; straights 340 mm/s braking to `SMOOTH_TURN_SPEED_MM_S` 240, turn 120 deg/s
+at 1000 deg/s², starting 129 mm before the corner-cell centre (computed at start-up) +
+`SMOOTH_TURN_ENTRY_TRIM_MM` 14 (the 240 mm/s test exited 14 mm on the inside). 240 mm/s
+is about the limit: outer wheels run ~1.4× the centre speed in a half-cell turn (duty hit
+0.9 at the turn start). `TEST_MODE_SMOOTH_TURN` (L corridor): heading within 2.4°, stop
+within 1.5 mm. Times (practice maze): search to goal 72.1 s, back 29.7 s, **fast run with
+smooth turns 20.3 s** (22 cells). No position correction inside a segment run yet – next:
+wall-end (post) landmarks before turns, an S-bend test, per-turn trace in fast runs.
 
 ## Firmware architecture
 

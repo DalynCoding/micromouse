@@ -34,6 +34,8 @@
 #define TEST_MODE_IR_DIAG        10  /* one emitter at a time, brighter, on/off ADC    */
 #define TEST_MODE_IR_SWEEP       11  /* IR readings at settle 10/20/30/50/80 us         */
 #define TEST_MODE_WALL_CENTER    12  /* drive a walled corridor with wall centring on   */
+#define TEST_MODE_GYRO_SCALE     13  /* GYRO_SCALE_TURNS right pivots, KEY, same left    */
+#define TEST_MODE_SMOOTH_TURN    14  /* 1 cell, smooth 90 deg turn, 1 cell (L corridor)  */
 
 #define TEST_MODE                 TEST_MODE_NONE
 
@@ -62,6 +64,15 @@
  * both sides (start cell + WALL_TEST_CELLS more), at MOTION_TEST_SPEED_MM_S, wall
  * centring on, recorded. Start the mouse off-centre to see it pull back to the middle. */
 #define WALL_TEST_CELLS           2u
+
+/* TEST_MODE_GYRO_SCALE: this many 90 deg pivots each way (12 = 3 full turns). Measure
+ * the real angle against a floor line after each set: the error / (90 x turns) is the
+ * gyro scale error for that direction. */
+#define GYRO_SCALE_TURNS          12u
+
+/* TEST_MODE_SMOOTH_TURN: start centred in a cell facing the corner cell of an L-shaped
+ * corridor; drive into it, turn 90 deg without stopping, stop centred in the next cell. */
+#define SMOOTH_TEST_TURN_RIGHT    1        /* 1 = right turn, 0 = left */
 
 /* Print interval for test modes. 9600 baud = ~960 characters/s, keep lines short. */
 #define TEST_PRINT_INTERVAL_MS    100u
@@ -210,6 +221,9 @@
 
 #define IMU_I2C_ADDR_7BIT             0x6Bu  /* SA0 pulled high on the Pololu carrier */
 #define IMU_GYRO_SENS_MDPS_PER_LSB    35.0f  /* +/-1000 dps full scale (CTRL2_G FS=10) */
+/* Measured scale trim (TEST_MODE_GYRO_SCALE, 2026-11-28): 12 x 90 deg pivots each way
+ * came up ~4 deg short of 1080 in both directions -> the gyro over-reads by ~0.37 %. */
+#define IMU_GYRO_SCALE_CAL            0.9963f
 #define IMU_GYRO_Z_INVERT             0      /* measured 2026-11-26: 90 deg CCW by hand -> +90 */
 #define IMU_CALIB_SAMPLES             1000u  /* bias average length, at 1 kHz = 1 s */
 #define IMU_I2C_TIMEOUT_MS            2u
@@ -246,6 +260,11 @@
  * after the ~72 mm braking distance). The search reads walls later
  * (WALL_SENSE_PAST_BOUNDARY_MM) because it needs a solid reading to map them. */
 #define FAST_FRONT_CHECK_PAST_BOUNDARY_MM 20.0f
+/* Moves that stop at a front wall re-aim their end on every front reading closer than
+ * this (search and fast runs), so they stop on the wall instead of creeping after. */
+#define FRONT_TRACK_MAX_MM            150.0f
+/* motion_stop_at_front_wall() leaves errors smaller than this alone (no creep move). */
+#define FRONT_WALL_ALIGN_TOLERANCE_MM 3.0f
 #define CREEP_SPEED_MM_S              80.0f   /* front wall alignment */
 
 /* Rotation duty = ROT_STATIC_DUTY + ROT_FF x rate (0.12 + 0.0021 x deg/s): 300 deg/s
@@ -255,6 +274,30 @@
  * TEST_MODE_MOTION_TURN. */
 #define TURN_SPEED_DEG_S              300.0f
 #define TURN_ACCEL_DEG_S2             2000.0f /* 2500 -> 2000 with ROT_ACCEL_FF: ~0.87 duty at the end of the speed-up */
+
+/* Smooth turns (fast runs): a 90 deg turn driven at constant forward speed through the
+ * corner cell; the fast-run straights brake from FAST_SPEEDS to this speed just before
+ * it and speed up again after. The turn profile (rate, acceleration) at
+ * SMOOTH_TURN_SPEED_MM_S sets how far before the cell centre the turn starts (and
+ * after it, it ends); motion computes it at start-up (~129 mm with these values,
+ * inside the 131 mm half cell).
+ * Speed limit: the outer wheels run ~1.4x the centre speed in a half-cell turn, so
+ * 340 mm/s would need ~470 mm/s at the outer wheels (> the ~430 mm/s no-load top).
+ * Measured 2026-11-28 at 200 mm/s / 110 deg/s: forward 0.52 + turning 0.20 duty
+ * (~0.0018 per deg/s, no static part needed). At 240 mm/s / 120 deg/s: ~0.82, ~0.88 at
+ * the start of the turn - about the limit under MOTOR_MAX_DUTY (0.9). */
+#define SMOOTH_TURN_SPEED_MM_S        240.0f
+#define SMOOTH_TURN_RATE_DEG_S        120.0f
+#define SMOOTH_TURN_ACCEL_DEG_S2      1000.0f
+/* Rotation static duty during a smooth turn (the pivot's ROT_STATIC_DUTY is for
+ * breaking the tires loose from standstill). Tune from the recorded test. */
+#define SMOOTH_ROT_STATIC_DUTY        0.0f
+/* Shifts where the turn starts: + = later (deeper into the corner cell). Tune so the
+ * mouse comes out of the turn centred in the new corridor. */
+#define SMOOTH_TURN_ENTRY_TRIM_MM     14.0f  /* 240 mm/s test 2026-11-28: came out 14 mm on the inside */
+/* 1 = fast runs use smooth turns (straights at FAST_SPEEDS, braking to
+ * SMOOTH_TURN_SPEED_MM_S for each turn); 0 = stop and pivot at every turn. */
+#define FAST_SMOOTH_TURNS             1
 
 /* Forward position PID: output is duty (fraction of full PWM). TODO tune. */
 #define FWD_KP_PER_MM                 0.008f  /* 0.004 -> 0.008 (2026-11-27) */

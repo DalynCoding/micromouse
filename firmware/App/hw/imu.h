@@ -41,6 +41,10 @@ void imu_update(void);
 /* Bias calibration over IMU_CALIB_SAMPLES control ticks. Resets the heading at the
  * end. */
 void imu_start_calibration(void);
+/* Re-measure the gyro bias like imu_start_calibration() (robot still, wait for
+ * imu_calibrating() to clear) but keep the current heading. The heading is not
+ * integrated during the measurement, so the robot must not turn. */
+void imu_recalibrate_bias(void);
 bool imu_calibrating(void);
 float imu_bias_dps(void);
 
