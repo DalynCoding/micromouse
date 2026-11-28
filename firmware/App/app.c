@@ -125,10 +125,13 @@ static const char *tenths_str(char *buf, int n, int v)
  * saw (L F R, '-' = open) with the distances, and where it goes next. */
 static void trace_cell(bool wl, bool wf, bool wr, dir_t next)
 {
-    printf("cell %u,%u %c walls %c%c%c  L%d F%d R%d mm -> %c\n", s_pose.x, s_pose.y,
+    char trim[12];
+    printf("cell %u,%u %c walls %c%c%c  L%d F%d R%d mm trim %s -> %c\n", s_pose.x, s_pose.y,
            dir_to_char(s_pose.heading), wl ? 'L' : '-', wf ? 'F' : '-', wr ? 'R' : '-',
            (int)ir_sensor_mm(IR_LEFT), (int)ir_sensor_mm(IR_FRONT),
-           (int)ir_sensor_mm(IR_RIGHT), (next == DIR_NONE) ? '?' : dir_to_char(next));
+           (int)ir_sensor_mm(IR_RIGHT),
+           tenths_str(trim, sizeof trim, (int)(10.0f * motion_heading_trim_deg())),
+           (next == DIR_NONE) ? '?' : dir_to_char(next));
 }
 
 /* After an error: the last few seconds of the motion recorder (ring mode), every 2nd
@@ -222,6 +225,29 @@ static bool search(target_t target)
     return true;
 }
 
+/* Fast-run straight: `cells` cells at `speed_mm_s`. When the mouse is
+ * FAST_FRONT_CHECK_PAST_BOUNDARY_MM into the last cell and a wall is ahead, the stop is
+ * moved onto the front sensor (as in the search): uneven cells add up over a long
+ * straight, and at fast-run speed the braking distance (~72 mm at 340 mm/s and
+ * 800 mm/s^2) is too long to correct at the search's sense point. */
+static bool fast_forward(uint16_t cells, float speed_mm_s)
+{
+    motion_start_forward(cells * CELL_SIZE_MM, speed_mm_s, FAST_ACCEL_MM_S2,
+                         CELL_SIZE_MM / 2.0f + FAST_FRONT_CHECK_PAST_BOUNDARY_MM);
+    uint16_t boundaries = 0;
+    while (motion_busy()) {
+        control_heartbeat();
+        led_update(board_millis());
+        if (control_faulted()) {
+            return false;
+        }
+        if (motion_take_boundary() && ++boundaries == cells && ir_wall_present(IR_FRONT)) {
+            motion_end_at_front_wall();
+        }
+    }
+    return motion_wait();
+}
+
 /* Drive a precomputed path (fast run). */
 static bool run_path(const path_t *path, float speed_mm_s)
 {
@@ -230,8 +256,10 @@ static bool run_path(const path_t *path, float speed_mm_s)
         bool ok = true;
         switch (mv->type) {
         case MOVE_FORWARD:
-            ok = motion_forward_cells(mv->cells, speed_mm_s, FAST_ACCEL_MM_S2);
-            s_pose = pose_forward(s_pose, mv->cells);
+            ok = fast_forward(mv->cells, speed_mm_s);
+            if (ok) {
+                s_pose = pose_forward(s_pose, mv->cells);
+            }
             break;
         case MOVE_TURN_LEFT:
             ok = turn_to(dir_left(s_pose.heading), ir_wall_present(IR_FRONT));
@@ -393,10 +421,10 @@ static void state_search_to_goal(void)
         fail("search to goal failed");
         return;
     }
-    if (APP_STOP_AT_GOAL) {
+    if (APP_RUN_UNTIL == APP_UNTIL_GOAL) {
         motion_disable();
         print_maze();
-        printf("stopped at the goal (APP_STOP_AT_GOAL)\n");
+        printf("stopped at the goal (APP_RUN_UNTIL)\n");
         led_set_pattern(LED_PATTERN_SLOW);
         s_state = APP_DONE;
         return;
@@ -407,6 +435,7 @@ static void state_search_to_goal(void)
 static void state_search_to_start(void)
 {
     printf("search to start\n");
+    print_maze();
     if (!search(TARGET_START)) {
         fail("search to start failed");
         return;
@@ -420,6 +449,13 @@ static void state_save(void)
     flood_t a, b;
     printf(planner_shortest_path_proven(&s_maze, &a, &b) ? "shortest path proven\n"
                                                          : "shortest path NOT proven\n");
+    if (APP_RUN_UNTIL == APP_UNTIL_START) {
+        print_maze();
+        printf("stopped back at the start (APP_RUN_UNTIL)\n");
+        led_set_pattern(LED_PATTERN_SLOW);
+        s_state = APP_DONE;
+        return;
+    }
     s_state = APP_FAST_RUN;
 }
 

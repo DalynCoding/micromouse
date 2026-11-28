@@ -278,6 +278,28 @@ vary, so a front wall near 170 mm can be missed on the move (re-sense after the 
 fixed the one at (5,2)); corridor width varies (L+R 119–157 mm). Next: consider
 `WALL_SENSE_PAST_BOUNDARY_MM` 40 → ~60 (front ~120 mm at the sense point), then the full
 sequence (`APP_STOP_AT_GOAL 0`).
+2026-11-28 – **speed doubled; search to the goal and back at 300 mm/s; fast runs at
+340 mm/s not yet completed.** Walls are now read 60 mm into a cell (front wall ~120 mm,
+read 85–154 mm in the practice maze, well inside the 170 mm limit). `MOTOR_MAX_DUTY`
+0.6 → 0.9; search 300 mm/s at 1500 mm/s², turns 300 deg/s at 2000 deg/s². Recorded
+tests: at 300 mm/s the old feed-forward lagged 11 mm and overshot the stop by 7.7 mm;
+refit to 0.08 + 0.0022 × v plus acceleration feed-forward (`FWD_ACCEL_FF_PER_MM_S2`
+0.00008, `ROT_ACCEL_FF_PER_DEG_S2` 0.00006) → within 0.6 mm, stops ~2 mm short. 4 × 90°
+at 300 deg/s: overshoot ≤ 0.7°, 0.44 s per pivot, peak duty 0.89 (≈ the limit). 340 mm/s
+(fast runs, 800 mm/s²): cruise duty 0.80, tracks within 1.3 mm. Search to the goal and
+back: identical route to the 150 mm/s runs, "shortest path proven". Fast-run straights
+now end on the front sensor too (checked `FAST_FRONT_CHECK_PAST_BOUNDARY_MM` 20 mm into
+the last cell: braking from 340 mm/s takes ~72 mm). Steering now has priority in the
+motor mixing (forward is cut so forward + rotation stays under `MOTOR_MAX_DUTY`).
+Failures: fast run 1 – the left side lost drive (rotation output at the limit, heading
+still ran off 40° into a wall); **a wheel was found unscrewed**. Next full run – the
+search back failed at (5,0): from row 1 on, the mouse ran 25–35 mm toward its left wall
+in both directions with centring pinned at its 5° cap; the heading trim had moved the
+gyro target 10° and the mismatch was ~15° (gyro drift, or the loose wheel making the
+mouse crab). The trim now also runs while the offset is capped, and the trace prints
+the trim per cell (`trim x.x`). The wheel came loose again – thread-locker on all
+wheel nuts. If the trim still drifts by more than a few degrees, check gyro drift with
+`TEST_MODE_GYRO` on a warm board (still for 2 min).
 
 ## Firmware architecture
 
@@ -309,7 +331,8 @@ App/
   run. Prefer straight moves on ties.
 - **Run sequence:** reset → press and release KEY → 2 s countdown (LED blink) + gyro bias
   calibration → search to centre → search back to start → save maze to flash → fast runs.
-  `APP_STOP_AT_GOAL 1` (first maze runs) stops at the goal and prints the maze map.
+  `APP_RUN_UNTIL` (`APP_UNTIL_GOAL` / `_START` / `_DONE`) stops after the first search,
+  after the search back + save, or runs everything; it prints the maze map when it stops.
 - **Storage:** maze saved to the last flash sector (sector 7, 0x08060000). Erasing takes
   seconds – only do it while stopped.
 

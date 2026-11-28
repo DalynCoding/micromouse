@@ -130,6 +130,9 @@ void motion_set_wall_centering(bool enabled);
 /* Tracking errors from the last tick, for telemetry. */
 float motion_forward_error_mm(void);
 float motion_rotation_error_deg(void);
+/* How far wall centring's heading trim has moved the gyro heading target from the
+ * nearest multiple of 90 deg (deg CW): the gyro drift (or skew) seen by the walls. */
+float motion_heading_trim_deg(void);
 
 const char *motion_fault_reason(void);
 

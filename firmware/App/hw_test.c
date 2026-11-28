@@ -637,8 +637,9 @@ static void test_motion_forward(uint32_t now)
     if (!announced) {
         announced = true;
         char a[16], b[16];
-        printf("forward test: 1 cell (%s mm) at %s mm/s, recorded\n",
-               fmt(a, sizeof a, CELL_SIZE_MM, 1), fmt(b, sizeof b, MOTION_TEST_SPEED_MM_S, 0));
+        printf("forward test: %u cells (%s mm) at %s mm/s, recorded\n",
+               (unsigned)MOTION_TEST_CELLS, fmt(a, sizeof a, MOTION_TEST_CELLS * CELL_SIZE_MM, 1),
+               fmt(b, sizeof b, MOTION_TEST_SPEED_MM_S, 0));
         warn_forward_speed(MOTION_TEST_SPEED_MM_S);
     }
     if (s_done || !motion_test_ready(now)) {
@@ -648,17 +649,18 @@ static void test_motion_forward(uint32_t now)
     motion_set_wall_centering(false);
     float d0 = encoders_distance_mm();
     motion_record_start();
-    bool ok = motion_forward_cells(1, MOTION_TEST_SPEED_MM_S, MOTION_TEST_ACCEL_MM_S2);
+    bool ok = motion_forward_cells(MOTION_TEST_CELLS, MOTION_TEST_SPEED_MM_S,
+                                   MOTION_TEST_ACCEL_MM_S2);
     if (ok) {
         hold_ms(MOTION_TEST_HOLD_MS); /* watch the stop settle */
     }
     motion_record_stop();
     float moved = encoders_distance_mm() - d0;
-    report_motion("forward 1 cell", ok);
+    report_motion("forward run", ok);
     motion_disable();
     char a[16], b[16];
     printf("moved %s mm (target %s), measure it from the start mark\n",
-           f1(a, sizeof a, moved), f1(b, sizeof b, CELL_SIZE_MM));
+           f1(a, sizeof a, moved), f1(b, sizeof b, MOTION_TEST_CELLS * CELL_SIZE_MM));
     print_fault_once();
     print_motion_record();
     led_set_pattern(ok ? LED_PATTERN_SLOW : LED_PATTERN_ERROR);

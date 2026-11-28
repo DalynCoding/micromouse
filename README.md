@@ -41,14 +41,15 @@ docs/            setup notes, calibration logs
   2026-11-27: per-sensor distance tables, wall thresholds, centred-in-cell readings.
 - Distance calibrated and closed-loop motion tuned on 2026-11-27: 1-cell forward move
   within 3 mm, 90° pivots within 1° (see the log in `CLAUDE.md`).
-- Not yet run on hardware: wall centring, the maze program.
+- Wall centring and the maze program run on hardware (2026-11-27/28): search to the
+  goal and back at 300 mm/s with the shortest path proven; fast runs at 340 mm/s not
+  yet completed (see the log in `CLAUDE.md`).
 - The CubeMX project is in `firmware/`, with the `main.c` hooks and `App/` in the
   build. Its settings match [docs/cubemx-setup.md](docs/cubemx-setup.md) and it
   compiles with 0 errors / 0 warnings.
 - **Measured:** drivetrain (29.86:1 gearbox, 15 → 56 tooth gears, 31 mm tires: 1338
   counts per wheel turn, 0.0728 mm per count, ~430 mm/s no-load top speed).
-- **Still to tune:** wall-centring gain (`WALL_CENTER_KP_DEG_PER_MM`, 0 = off) and
-  higher search / fast-run speeds.
+- **Still to do:** complete fast runs at 340 mm/s; watch the heading trim (gyro drift).
 
 ## Building
 
@@ -163,7 +164,8 @@ right) on the floor to tune the PID gains. Both wait for a KEY press and print a
 recording of setpoint, position and duty after the move. Then wall centring,
 then set `TEST_MODE_NONE` for the full run: reset → press and release KEY → 2 s countdown
 with fast LED blink (keep the robot still: gyro calibration) → search → return → save →
-fast runs. With `APP_STOP_AT_GOAL 1` it stops at the goal and prints the maze map (also
-printed after an error).
+fast runs. `APP_RUN_UNTIL` stops after the first search (`APP_UNTIL_GOAL`), after the
+search back + save (`APP_UNTIL_START`) or runs everything (`APP_UNTIL_DONE`); the maze
+map is printed when it stops (also after an error).
 A fast-blinking LED (10 Hz) after that means an error; the reason is printed over
 Bluetooth.

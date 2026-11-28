@@ -51,10 +51,11 @@
 #define DIST_CAL_SPEED_MM_S       100.0f  /* ~0.38 duty no-load at FWD_FF 0.0038 */
 #define DIST_CAL_ACCEL_MM_S2      500.0f
 
-/* TEST_MODE_MOTION_FORWARD: one cell at a speed the motors can reach with
- * MOTOR_MAX_DUTY, recorded every 10 ms and printed after the stop. */
-#define MOTION_TEST_SPEED_MM_S    100.0f
-#define MOTION_TEST_ACCEL_MM_S2   500.0f
+/* TEST_MODE_MOTION_FORWARD: MOTION_TEST_CELLS straight at the search speed, recorded
+ * every 10 ms and printed after the stop (2 cells: long enough to cruise at speed). */
+#define MOTION_TEST_CELLS         3u
+#define MOTION_TEST_SPEED_MM_S    340.0f   /* fast-run speed check (2026-11-28) */
+#define MOTION_TEST_ACCEL_MM_S2   FAST_ACCEL_MM_S2
 #define MOTION_TEST_HOLD_MS       1000u
 
 /* TEST_MODE_WALL_CENTER: straight run of WALL_TEST_CELLS in a corridor with walls on
@@ -79,9 +80,12 @@
 
 /* Walls are read this far past the moment the turning centre crosses into a new cell.
  * At the crossing the front sensor would be ~180 mm from the new cell's far wall (the
- * end of its range); 40 mm later it is ~140 mm (solid reading) and the side sensors
- * are ~80 mm into the cell, clear of the posts. Leaves ~91 mm to stop at the centre. */
-#define WALL_SENSE_PAST_BOUNDARY_MM 40.0f
+ * end of its range); 60 mm later it is ~120 mm (solid reading, 50 mm of margin to the
+ * 170 mm wall limit) and the side sensors are ~100 mm into the cell, clear of the posts.
+ * Leaves ~71 mm to stop at the centre (braking from 300 mm/s at 1500 mm/s^2 takes 30).
+ * 40 -> 60 (2026-11-28): at 40 the practice maze's front walls read 99-170 mm, and one at
+ * 170 mm was missed. */
+#define WALL_SENSE_PAST_BOUNDARY_MM 60.0f
 
 /* ======================================================================== */
 /*  Clocks and timing                                                       */
@@ -164,7 +168,7 @@
  * (MOTOR_NO_LOAD_SPEED_MM_S x 0.40, less under load): enough for the motor test, NOT
  * for DIST_CAL_SPEED_MM_S or SEARCH_SPEED_MM_S. Raise it (e.g. 0.6, later ~0.8) only
  * after TEST_MODE_MOTORS shows the right signs on both sides. */
-#define MOTOR_MAX_DUTY                0.60f  /* raised 2026-11-27 for the first floor tests (signs verified 11-25) */
+#define MOTOR_MAX_DUTY                0.90f  /* 0.6 -> 0.9 (2026-11-28) for 300 mm/s search (~0.63 duty + control headroom) */
 #define MOTOR_TEST_DUTY               0.20f  /* TEST_MODE_MOTORS, ~85 mm/s no-load */
 
 /* ======================================================================== */
@@ -177,7 +181,7 @@
 /* "Wall present" = calibrated distance below these. Measured centred in a cell
  * (2026-11-27): side walls read 69 mm (with no wall, the next one is ~330 mm away),
  * front wall 49 mm. Walls are read WALL_SENSE_PAST_BOUNDARY_MM into a new cell, when
- * that cell's far wall is ~140 mm from the front sensor (~190 raw) and the wall after
+ * that cell's far wall is ~120 mm from the front sensor (~230 raw) and the wall after
  * it ~400 mm (~0). The front limit sits near the end of the 180 mm table. */
 #define IR_SIDE_WALL_MAX_MM           120.0f
 #define IR_FRONT_WALL_MAX_MM          170.0f
@@ -223,34 +227,51 @@
 /*  Motion (all TODO tune)                                                  */
 /* ======================================================================== */
 
-/* First maze-run speeds (2026-11-27). Forward duty = FWD_STATIC_DUTY + FWD_FF x speed
- * (0.09 + 0.0018 x v): 150 mm/s needs ~0.36, 220 mm/s ~0.49, leaving room under
- * MOTOR_MAX_DUTY (0.6) for the controllers; 300 mm/s would need 0.63. Tuned so far at
- * 100 mm/s / 500 mm/s^2 only - raise step by step. Every forward move is clamped to
- * MAX_SPEED_MM_S. */
+/* Forward duty = FWD_STATIC_DUTY + FWD_FF x speed (+ FWD_ACCEL_FF x accel): 300 mm/s
+ * cruises at ~0.74, ~0.86 at the end of a 1500 mm/s^2 speed-up, under MOTOR_MAX_DUTY
+ * (0.9). The motors give ~430 mm/s no-load at 6 V, so ~350 mm/s is
+ * about the practical top. 2026-11-28: search 150 -> 300 mm/s, 500 -> 1500 mm/s^2
+ * (first maze runs at 150 took ~2 s per cell); check with TEST_MODE_MOTION_FORWARD.
+ * Every forward move is clamped to MAX_SPEED_MM_S. */
 #define MAX_SPEED_MM_S                350.0f
-#define SEARCH_SPEED_MM_S             150.0f
-#define SEARCH_ACCEL_MM_S2            500.0f
+#define SEARCH_SPEED_MM_S             300.0f
+#define SEARCH_ACCEL_MM_S2            1500.0f
 #define FAST_RUN_COUNT                3
-#define FAST_SPEEDS_MM_S              { 180.0f, 200.0f, 220.0f } /* one per fast run, <= MAX_SPEED_MM_S */
+/* 340 mm/s cruises at ~0.83 duty; at 800 mm/s^2 the speed-up ends at ~0.89 (1500 would
+ * pass MOTOR_MAX_DUTY 0.9), so the fast runs accelerate more gently than the search. */
+#define FAST_SPEEDS_MM_S              { 340.0f, 340.0f, 340.0f } /* one per fast run, <= MAX_SPEED_MM_S */
 #define FAST_ACCEL_MM_S2              800.0f
+/* Fast runs check the front wall this far into the last cell of each straight (front
+ * wall ~160 mm away, ~110 mm left to the centre: room to shorten the stop by ~35 mm
+ * after the ~72 mm braking distance). The search reads walls later
+ * (WALL_SENSE_PAST_BOUNDARY_MM) because it needs a solid reading to map them. */
+#define FAST_FRONT_CHECK_PAST_BOUNDARY_MM 20.0f
 #define CREEP_SPEED_MM_S              80.0f   /* front wall alignment */
 
-/* 360 deg/s would need ~314 mm/s at the wheels (track 100 mm), more than the motors
- * give at MOTOR_MAX_DUTY. 180 deg/s = ~157 mm/s per wheel. */
-#define TURN_SPEED_DEG_S              180.0f
-#define TURN_ACCEL_DEG_S2             1000.0f
+/* Rotation duty = ROT_STATIC_DUTY + ROT_FF x rate (0.12 + 0.0021 x deg/s): 300 deg/s
+ * needs ~0.75, + PID and the forward hold (0.08) stays under MOTOR_MAX_DUTY (0.9);
+ * 360 deg/s would need ~0.88 before any correction. 2026-11-28: 180 -> 300 deg/s,
+ * 1000 -> 2500 deg/s^2 (a 90 deg pivot ~0.68 s -> ~0.42 s); check with
+ * TEST_MODE_MOTION_TURN. */
+#define TURN_SPEED_DEG_S              300.0f
+#define TURN_ACCEL_DEG_S2             2000.0f /* 2500 -> 2000 with ROT_ACCEL_FF: ~0.87 duty at the end of the speed-up */
 
 /* Forward position PID: output is duty (fraction of full PWM). TODO tune. */
 #define FWD_KP_PER_MM                 0.008f  /* 0.004 -> 0.008 (2026-11-27) */
 #define FWD_KI_PER_MM_S               0.04f   /* finishes the last mm against static friction (0.02 left 2.2 mm after 1 s) */
 #define FWD_KD_PER_MM_S               0.0001f
-/* Feed-forward: duty = FWD_STATIC_DUTY (while the setpoint moves) + FWD_FF x speed.
- * Recorded 1-cell run 2026-11-27 (floor, battery): 0.27 duty holds 100 mm/s, and the
- * mouse stays stuck below ~0.09-0.10 duty (static friction). Wheels up, 0.20 duty ->
- * ~60 mm/s fits the same line. The old single 0.0038 ran the mouse 27 mm ahead. */
-#define FWD_STATIC_DUTY               0.09f
-#define FWD_FF_PER_MM_S               0.0018f
+/* Feed-forward: duty = FWD_STATIC_DUTY (while the setpoint moves) + FWD_FF x speed
+ * + FWD_ACCEL_FF x setpoint acceleration. Recorded runs (floor, battery): 0.27 duty holds
+ * 100 mm/s (2026-11-27), ~0.73 holds 300 mm/s (2026-11-28); the mouse stays stuck below
+ * ~0.09-0.10 duty (static friction). 0.09 + 0.0018 x v fitted 100 mm/s but left the PID
+ * to find 0.1 at 300; 0.08 + 0.0022 x v fits both (0.30 / 0.74).
+ * Without an acceleration term the 1500 mm/s^2 2-cell run lagged 11 mm while speeding up
+ * and ran 7.7 mm past the stop (duty only fell with speed, never below it to brake).
+ * FWD_ACCEL_FF FIRST GUESS (2026-11-28): ~0.12 duty at 1500 mm/s^2 (motor time
+ * constant ~0.04 s x 0.0022). Tune from the recorded forward test. */
+#define FWD_STATIC_DUTY               0.08f
+#define FWD_FF_PER_MM_S               0.0022f
+#define FWD_ACCEL_FF_PER_MM_S2        0.00008f
 
 /* Rotation (heading) PID: output is duty difference. TODO tune. */
 #define ROT_KP_PER_DEG                0.015f  /* 0.006 -> 0.015 (2026-11-27): turns stuck 5-15 deg off */
@@ -262,6 +283,9 @@
  * the static part is guessed above the forward 0.09. Tune from the recorded turn test. */
 #define ROT_STATIC_DUTY               0.12f
 #define ROT_FF_PER_DEG_S              0.0021f /* 0.0016 lagged up to 9.6 deg; turn needed ~0.49 duty at 180 deg/s */
+/* Rotation acceleration feed-forward, same idea as FWD_ACCEL_FF. FIRST GUESS
+ * (2026-11-28): ~0.12 duty at 2000 deg/s^2. Tune from the recorded turn test. */
+#define ROT_ACCEL_FF_PER_DEG_S2       0.00006f
 /* Forward position hold during pivots: P only, capped (rotation has priority). */
 #define FWD_HOLD_IN_TURN_MAX_DUTY     0.08f
 
@@ -290,7 +314,7 @@
  * joint or post gap is ~40-70 mm), then hold the gyro heading. Dropping the offset at
  * once turned the mouse back toward the wall in every gap (2026-11-27). */
 #define WALL_CENTER_GAP_HOLD_MM       80.0f
-/* Heading trim: while centring steers (and is not at its cap), the gyro heading target
+/* Heading trim: while centring steers from a real reading, the gyro heading target
  * moves toward the steering offset at this rate (1/s). This lines the gyro heading up
  * with the walls: a mouse placed 2 deg skew otherwise settles ~7 mm off-centre (steer
  * 2 deg / KP 0.3), and gyro drift over a run would skew the turns. Keep it several
@@ -325,9 +349,14 @@
 /* When 1 and a valid maze is stored in flash, skip the search and go straight to fast
  * runs. 0 = always follow the full run sequence from CLAUDE.md. */
 #define APP_USE_SAVED_MAZE            0
-/* 1 = stop after the first search reaches the goal and print the maze map (first
- * maze runs); 0 = full sequence (search back, save, fast runs). */
-#define APP_STOP_AT_GOAL              1
+/* How far the maze program goes, then it stops and prints the maze map:
+ * APP_UNTIL_GOAL  - first search to the goal
+ * APP_UNTIL_START - search to the goal, search back to the start, save the maze
+ * APP_UNTIL_DONE  - the full sequence including the fast runs */
+#define APP_UNTIL_GOAL                1
+#define APP_UNTIL_START               2
+#define APP_UNTIL_DONE                3
+#define APP_RUN_UNTIL                 APP_UNTIL_DONE
 
 /* ======================================================================== */
 /*  Helpers                                                                 */

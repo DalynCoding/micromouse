@@ -189,8 +189,10 @@ bool motion_tick(float *left_duty, float *right_duty)
     if (centering) {
         steer = wall_centering_deg(!s_centering_active);
         /* heading trim: line the gyro target up with the walls (from real readings
-         * only, not while capped) */
-        if (s_steer_fresh && fabsf(steer) < WALL_CENTER_MAX_DEG) {
+         * only). It also runs while the offset is capped: on 2026-11-28 the mouse sat
+         * at the 5 deg cap for whole straights while the gyro was ~15 deg off the
+         * walls, and a trim that waited for the cap to clear never caught up. */
+        if (s_steer_fresh) {
             s_heading_target_cw += WALL_HEADING_TRIM_PER_S * steer * dt;
         }
     }
@@ -231,11 +233,26 @@ bool motion_tick(float *left_duty, float *right_duty)
         if (fwd_corr > FWD_HOLD_IN_TURN_MAX_DUTY)  fwd_corr = FWD_HOLD_IN_TURN_MAX_DUTY;
         if (fwd_corr < -FWD_HOLD_IN_TURN_MAX_DUTY) fwd_corr = -FWD_HOLD_IN_TURN_MAX_DUTY;
     }
-    float fwd_out = fwd_static + FWD_FF_PER_MM_S * s_fwd.speed + fwd_corr;
+    float fwd_out = fwd_static + FWD_FF_PER_MM_S * s_fwd.speed +
+                    FWD_ACCEL_FF_PER_MM_S2 * s_fwd.accel_now + fwd_corr;
     float rot_static = (s_rot.speed > 1.0f) ? ROT_STATIC_DUTY
                      : (s_rot.speed < -1.0f) ? -ROT_STATIC_DUTY : 0.0f;
     float rot_out = rot_static + ROT_FF_PER_DEG_S * s_rot.speed +
+                    ROT_ACCEL_FF_PER_DEG_S2 * s_rot.accel_now +
                     pid_update(&s_rot_pid, rot_err, dt);
+    /* Steering has priority: if forward + rotation would push a side past
+     * MOTOR_MAX_DUTY, cut the forward part instead of letting the motor clamp eat the
+     * heading correction. At 340 mm/s the forward part alone is ~0.8 of 0.9, and a
+     * clipped correction let the heading run off 40 deg into a wall (2026-11-28). */
+    float fwd_room = MOTOR_MAX_DUTY - fabsf(rot_out);
+    if (fwd_room < 0.0f) {
+        fwd_room = 0.0f;
+    }
+    if (fwd_out > fwd_room) {
+        fwd_out = fwd_room;
+    } else if (fwd_out < -fwd_room) {
+        fwd_out = -fwd_room;
+    }
     *left_duty = fwd_out + rot_out;
     *right_duty = fwd_out - rot_out;
 
@@ -532,3 +549,9 @@ void motion_set_wall_centering(bool enabled) { s_wall_centering = enabled; }
 float motion_forward_error_mm(void)          { return s_fwd_err; }
 float motion_rotation_error_deg(void)        { return s_rot_err; }
 const char *motion_fault_reason(void)        { return s_fault_reason; }
+
+float motion_heading_trim_deg(void)
+{
+    float t = s_heading_target_cw;
+    return t - 90.0f * roundf(t / 90.0f);
+}
