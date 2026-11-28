@@ -33,8 +33,9 @@
 #define TEST_MODE_DIST_CAL        9  /* drive DIST_CAL_CELLS straight, print distance  */
 #define TEST_MODE_IR_DIAG        10  /* one emitter at a time, brighter, on/off ADC    */
 #define TEST_MODE_IR_SWEEP       11  /* IR readings at settle 10/20/30/50/80 us         */
+#define TEST_MODE_WALL_CENTER    12  /* drive a walled corridor with wall centring on   */
 
-#define TEST_MODE                 TEST_MODE_MOTION_TURN
+#define TEST_MODE                 TEST_MODE_NONE
 
 /* TEST_MODE_MOTORS: which side to drive. Only one DRV8838 is fitted during bring-up:
  * U1 drives the RIGHT motor, U2 the LEFT. An unfitted side is harmless (it just
@@ -55,6 +56,11 @@
 #define MOTION_TEST_SPEED_MM_S    100.0f
 #define MOTION_TEST_ACCEL_MM_S2   500.0f
 #define MOTION_TEST_HOLD_MS       1000u
+
+/* TEST_MODE_WALL_CENTER: straight run of WALL_TEST_CELLS in a corridor with walls on
+ * both sides (start cell + WALL_TEST_CELLS more), at MOTION_TEST_SPEED_MM_S, wall
+ * centring on, recorded. Start the mouse off-centre to see it pull back to the middle. */
+#define WALL_TEST_CELLS           2u
 
 /* Print interval for test modes. 9600 baud = ~960 characters/s, keep lines short. */
 #define TEST_PRINT_INTERVAL_MS    100u
@@ -217,16 +223,17 @@
 /*  Motion (all TODO tune)                                                  */
 /* ======================================================================== */
 
-/* Conservative first-run speeds. The motors top out at MOTOR_NO_LOAD_SPEED_MM_S
- * (~430 mm/s) with no load, so keep real speeds well below it to leave duty for the
- * controllers. Every forward move is clamped to MAX_SPEED_MM_S. Both speeds also
- * need MOTOR_MAX_DUTY raised above 0.40 (see there). TODO tune. */
+/* First maze-run speeds (2026-11-27). Forward duty = FWD_STATIC_DUTY + FWD_FF x speed
+ * (0.09 + 0.0018 x v): 150 mm/s needs ~0.36, 220 mm/s ~0.49, leaving room under
+ * MOTOR_MAX_DUTY (0.6) for the controllers; 300 mm/s would need 0.63. Tuned so far at
+ * 100 mm/s / 500 mm/s^2 only - raise step by step. Every forward move is clamped to
+ * MAX_SPEED_MM_S. */
 #define MAX_SPEED_MM_S                350.0f
-#define SEARCH_SPEED_MM_S             250.0f
-#define SEARCH_ACCEL_MM_S2            1000.0f
+#define SEARCH_SPEED_MM_S             150.0f
+#define SEARCH_ACCEL_MM_S2            500.0f
 #define FAST_RUN_COUNT                3
-#define FAST_SPEEDS_MM_S              { 300.0f, 325.0f, 350.0f } /* one per fast run, <= MAX_SPEED_MM_S */
-#define FAST_ACCEL_MM_S2              2000.0f
+#define FAST_SPEEDS_MM_S              { 180.0f, 200.0f, 220.0f } /* one per fast run, <= MAX_SPEED_MM_S */
+#define FAST_ACCEL_MM_S2              800.0f
 #define CREEP_SPEED_MM_S              80.0f   /* front wall alignment */
 
 /* 360 deg/s would need ~314 mm/s at the wheels (track 100 mm), more than the motors
@@ -258,10 +265,38 @@
 /* Forward position hold during pivots: P only, capped (rotation has priority). */
 #define FWD_HOLD_IN_TURN_MAX_DUTY     0.08f
 
-/* Wall-centring on straights: heading correction (deg) per mm of off-centre error.
- * 0 = disabled. TODO: enable after IR calibration. */
-#define WALL_CENTER_KP_DEG_PER_MM     0.0f
+/* Wall-centring on straights: heading offset (deg, added to the gyro heading target)
+ * per mm off-centre, from the side sensors (both walls: half of R - L; one wall: its
+ * distance vs SIDE_WALL_NOMINAL_MM). 0 = disabled. The mouse drifts sideways at
+ * speed x sin(offset), so the pull-in time constant is ~1 / (speed x KP x pi/180):
+ * 0.3 deg/mm at 100 mm/s -> ~2 s (slower at first: the 5 deg cap holds from 17 mm).
+ * The side sensors sit ~41 mm ahead of the turning centre, which adds damping.
+ * FIRST VALUE (2026-11-27), tune with TEST_MODE_WALL_CENTER. */
+#define WALL_CENTER_KP_DEG_PER_MM     0.3f
 #define WALL_CENTER_MAX_DEG           5.0f
+/* Which side readings centring may use. A side sensor passing a wall end or a gap
+ * (posts, missing walls, joints in the practice maze) swings by 30-50 mm over ~40 mm
+ * of travel; steering on that threw the heading 7 deg off (2026-11-27). A reading is
+ * used only if it is within WALL_CENTER_MAX_OFFSET_MM of SIDE_WALL_NOMINAL_MM, it is
+ * within WALL_CENTER_EDGE_MM of its own WALL_CENTER_FILTER_MS average (real sideways
+ * drift is < 10 mm/s, an edge is 40-250 mm/s), and the last rejected reading on that
+ * side is at least WALL_CENTER_HOLDOFF_MM of travel behind. With no usable side the
+ * mouse holds its gyro heading. */
+#define WALL_CENTER_MAX_OFFSET_MM     35.0f
+#define WALL_CENTER_EDGE_MM           2.0f
+#define WALL_CENTER_FILTER_MS         50.0f
+#define WALL_CENTER_HOLDOFF_MM        30.0f
+/* While no side is usable, keep the last steering offset for this much travel (a
+ * joint or post gap is ~40-70 mm), then hold the gyro heading. Dropping the offset at
+ * once turned the mouse back toward the wall in every gap (2026-11-27). */
+#define WALL_CENTER_GAP_HOLD_MM       80.0f
+/* Heading trim: while centring steers (and is not at its cap), the gyro heading target
+ * moves toward the steering offset at this rate (1/s). This lines the gyro heading up
+ * with the walls: a mouse placed 2 deg skew otherwise settles ~7 mm off-centre (steer
+ * 2 deg / KP 0.3), and gyro drift over a run would skew the turns. Keep it several
+ * times slower than the centring itself (~0.5/s at 100 mm/s) or the mouse weaves.
+ * 0 = off. */
+#define WALL_HEADING_TRIM_PER_S       0.25f  /* 0.15 trimmed only 1.3 deg of a ~3 deg skew in 5 s; 0.25 ~ damping 0.7 at 100 mm/s */
 #define SIDE_WALL_NOMINAL_MM          69.0f   /* side sensor reading when centred (L 69, R 69 mm; 2026-11-27) */
 
 /* Front wall alignment: distance the front sensor reads when the mouse is centred in
@@ -274,6 +309,11 @@
  * wrong motor/encoder/gyro signs on the first runs. */
 #define MOTION_MAX_FWD_ERROR_MM       60.0f
 #define MOTION_MAX_ROT_ERROR_DEG      45.0f
+/* Fault (motors off) when the front sensor reads closer than this while the forward
+ * setpoint moves forward: the mouse is about to drive into a wall. Centred in a cell
+ * the front wall reads FRONT_WALL_CENTERED_MM (49), so 30 = ~19 mm past the centre,
+ * with the nose ~33 mm from the wall. */
+#define MOTION_FRONT_GUARD_MM         30.0f
 /* Move timeout: turns get MOTION_TIMEOUT_MS; forward moves get twice their planned
  * time plus MOTION_TIMEOUT_MS (a fixed 10 s cut off the 1.3 m DIST_CAL run). */
 #define MOTION_TIMEOUT_MS             5000u
@@ -285,6 +325,9 @@
 /* When 1 and a valid maze is stored in flash, skip the search and go straight to fast
  * runs. 0 = always follow the full run sequence from CLAUDE.md. */
 #define APP_USE_SAVED_MAZE            0
+/* 1 = stop after the first search reaches the goal and print the maze map (first
+ * maze runs); 0 = full sequence (search back, save, fast runs). */
+#define APP_STOP_AT_GOAL              1
 
 /* ======================================================================== */
 /*  Helpers                                                                 */

@@ -161,7 +161,9 @@ stream results at 10 Hz or less. Keep using the bench supply until step 10.
 After that: `TEST_MODE_MOTION_FORWARD` (1 cell) and `TEST_MODE_MOTION_TURN` (4 × 90°
 right) on the floor to tune the PID gains. Both wait for a KEY press and print a 10 ms
 recording of setpoint, position and duty after the move. Then wall centring,
-then set `TEST_MODE_NONE` for the full run: reset → 2 s countdown with fast LED blink
-(keep the robot still: gyro calibration) → search → return → save → fast runs.
+then set `TEST_MODE_NONE` for the full run: reset → press and release KEY → 2 s countdown
+with fast LED blink (keep the robot still: gyro calibration) → search → return → save →
+fast runs. With `APP_STOP_AT_GOAL 1` it stops at the goal and prints the maze map (also
+printed after an error).
 A fast-blinking LED (10 Hz) after that means an error; the reason is printed over
 Bluetooth.

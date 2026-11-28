@@ -665,6 +665,67 @@ static void test_motion_forward(uint32_t now)
     s_done = true;
 }
 
+/* Dump the recorder for wall centring: side distances (0 = no wall), the off-centre
+ * error (half of R - L, positive = closer to the left wall), steering offset, heading
+ * and the trimmed heading target (all clockwise positive). */
+static void print_wall_record(void)
+{
+    uint16_t n = motion_record_count();
+    printf("rec %u samples every %u ms\n", (unsigned)n, (unsigned)MOTION_REC_PERIOD_MS);
+    printf("t_ms,pos_mm,L_mm,R_mm,off_mm,steer_deg,head_deg,target_deg\n");
+    for (uint16_t i = 0; i < n; i += 2) {
+        const motion_rec_t *r = motion_record_get(i);
+        char a[12], b[12], c[12], d[12], e[12], f[12], g[12];
+        int off = (r->irl_01mm > 0 && r->irr_01mm > 0) ? (r->irr_01mm - r->irl_01mm) / 2 : 0;
+        wait_tx_room();
+        printf("%u,%s,%s,%s,%s,%s,%s,%s\n", (unsigned)(i * MOTION_REC_PERIOD_MS),
+               tenths(a, sizeof a, r->pos_01mm), tenths(b, sizeof b, r->irl_01mm),
+               tenths(c, sizeof c, r->irr_01mm), tenths(d, sizeof d, off),
+               tenths(e, sizeof e, r->steer_01deg), tenths(f, sizeof f, r->rpos_01deg),
+               tenths(g, sizeof g, r->rset_01deg));
+    }
+    wait_tx_room();
+    printf("rec end\n");
+}
+
+static void test_wall_center(uint32_t now)
+{
+    static bool announced;
+    if (!announced) {
+        announced = true;
+        char a[16], b[16];
+        printf("wall centre test: %u cells at %s mm/s, centring kp %s deg/mm\n",
+               (unsigned)WALL_TEST_CELLS, fmt(a, sizeof a, MOTION_TEST_SPEED_MM_S, 0),
+               fmt(b, sizeof b, WALL_CENTER_KP_DEG_PER_MM, 2));
+        printf("corridor with walls on both sides, %u cells long; start off-centre\n",
+               (unsigned)(WALL_TEST_CELLS + 1u));
+        warn_forward_speed(MOTION_TEST_SPEED_MM_S);
+    }
+    if (s_done || !motion_test_ready(now)) {
+        print_fault_once();
+        return;
+    }
+    char a[16], b[16];
+    printf("start: L %s mm  R %s mm\n", f1(a, sizeof a, ir_sensor_mm(IR_LEFT)),
+           f1(b, sizeof b, ir_sensor_mm(IR_RIGHT)));
+    motion_set_wall_centering(true);
+    motion_record_start();
+    bool ok = motion_forward_cells(WALL_TEST_CELLS, MOTION_TEST_SPEED_MM_S,
+                                   MOTION_TEST_ACCEL_MM_S2);
+    if (ok) {
+        hold_ms(MOTION_TEST_HOLD_MS);
+    }
+    motion_record_stop();
+    report_motion("wall centre run", ok);
+    motion_disable();
+    printf("end:   L %s mm  R %s mm\n", f1(a, sizeof a, ir_sensor_mm(IR_LEFT)),
+           f1(b, sizeof b, ir_sensor_mm(IR_RIGHT)));
+    print_fault_once();
+    print_wall_record();
+    led_set_pattern(ok ? LED_PATTERN_SLOW : LED_PATTERN_ERROR);
+    s_done = true;
+}
+
 /* Dump the recorder for turns: heading setpoint/measured in degrees (CW positive). */
 static void print_turn_record(void)
 {
@@ -781,7 +842,7 @@ void hw_test_init(void)
     s_counter = 0;
     s_phase = -1;
 #if TEST_MODE == TEST_MODE_MOTION_FORWARD || TEST_MODE == TEST_MODE_MOTION_TURN || \
-    TEST_MODE == TEST_MODE_DIST_CAL
+    TEST_MODE == TEST_MODE_DIST_CAL || TEST_MODE == TEST_MODE_WALL_CENTER
     s_phase = -3; /* wait for KEY before moving (motion_test_ready) */
 #endif
     s_done = false;
@@ -804,6 +865,7 @@ void hw_test_run(void)
     case TEST_MODE_DIST_CAL:       test_dist_cal(now);       break;
     case TEST_MODE_IR_DIAG:        test_ir_diag(now);        break;
     case TEST_MODE_IR_SWEEP:       test_ir_sweep(now);       break;
+    case TEST_MODE_WALL_CENTER:    test_wall_center(now);    break;
     default:                                                 break;
     }
 }

@@ -37,6 +37,16 @@ static bool s_boundary_enabled;
 static volatile uint32_t s_boundary_count;
 static uint32_t s_boundary_taken;
 static volatile bool s_wall_centering = true;
+static float s_steer_deg; /* last wall-centring offset (recorder) */
+typedef struct {
+    float avg_mm;          /* WALL_CENTER_FILTER_MS running average of the reading */
+    float holdoff_end_mm;  /* encoder distance before which the side is not used */
+} side_track_t;
+static side_track_t s_side_track[2];   /* [0] left, [1] right */
+static bool s_centering_active;        /* centring ran on the previous tick */
+static float s_last_steer_deg;         /* last offset from a usable reading */
+static float s_last_usable_mm;         /* encoder distance of that reading */
+static bool s_steer_fresh;             /* this tick's offset came from a reading */
 static volatile float s_fwd_err;
 static volatile float s_rot_err;
 static volatile uint32_t s_move_ms;
@@ -51,6 +61,15 @@ static volatile bool s_rec_on;
 static uint16_t s_rec_div;
 static float s_rec_base_mm;
 static float s_rec_base_deg;
+static bool s_rec_ring;
+static uint16_t s_rec_head;   /* ring mode: next slot to write */
+
+static float wrap180(float deg)
+{
+    while (deg > 180.0f)   deg -= 360.0f;
+    while (deg <= -180.0f) deg += 360.0f;
+    return deg;
+}
 
 static int16_t sat16(float v)
 {
@@ -64,28 +83,61 @@ static float heading_cw(void)
     return -imu_heading_deg();
 }
 
+/* One side's reading, if centring may use it (see WALL_CENTER_* in config.h).
+ * restart = first tick of a straight: forget the old average and hold-off. */
+static bool side_usable(side_track_t *t, ir_id_t id, float travel_mm, bool restart,
+                        float *mm_out)
+{
+    float mm = ir_sensor_mm(id);
+    if (restart) {
+        t->avg_mm = mm;
+        t->holdoff_end_mm = travel_mm;
+    }
+    t->avg_mm += (CONTROL_DT_S * 1000.0f / WALL_CENTER_FILTER_MS) * (mm - t->avg_mm);
+    bool ok = ir_wall_present(id) &&
+              fabsf(mm - SIDE_WALL_NOMINAL_MM) <= WALL_CENTER_MAX_OFFSET_MM &&
+              fabsf(mm - t->avg_mm) <= WALL_CENTER_EDGE_MM;
+    if (!ok) {
+        t->holdoff_end_mm = travel_mm + WALL_CENTER_HOLDOFF_MM;
+    }
+    *mm_out = mm;
+    return ok && travel_mm >= t->holdoff_end_mm;
+}
+
 /* Wall centring: heading correction (deg, CW positive) from the side sensors.
  * Positive when the mouse is closer to the left wall (steer right). */
-static float wall_centering_deg(void)
+static float wall_centering_deg(bool restart)
 {
-    if (WALL_CENTER_KP_DEG_PER_MM <= 0.0f) {
-        return 0.0f; /* TODO: enable after the IR calibration tables are measured */
+    if (WALL_CENTER_KP_DEG_PER_MM <= 0.0f || SIDE_WALL_NOMINAL_MM <= 0.0f) {
+        return 0.0f; /* disabled */
     }
-    bool left = ir_wall_present(IR_LEFT);
-    bool right = ir_wall_present(IR_RIGHT);
+    float travel = encoders_distance_mm();
+    s_steer_fresh = false;
+    if (restart) {
+        s_last_steer_deg = 0.0f;
+        s_last_usable_mm = travel;
+    }
+    float l_mm, r_mm;
+    bool left = side_usable(&s_side_track[0], IR_LEFT, travel, restart, &l_mm);
+    bool right = side_usable(&s_side_track[1], IR_RIGHT, travel, restart, &r_mm);
     float error_mm;
     if (left && right) {
-        error_mm = 0.5f * (ir_sensor_mm(IR_RIGHT) - ir_sensor_mm(IR_LEFT));
-    } else if (left && SIDE_WALL_NOMINAL_MM > 0.0f) {
-        error_mm = SIDE_WALL_NOMINAL_MM - ir_sensor_mm(IR_LEFT);
-    } else if (right && SIDE_WALL_NOMINAL_MM > 0.0f) {
-        error_mm = ir_sensor_mm(IR_RIGHT) - SIDE_WALL_NOMINAL_MM;
+        error_mm = 0.5f * (r_mm - l_mm);
+    } else if (left) {
+        error_mm = SIDE_WALL_NOMINAL_MM - l_mm;
+    } else if (right) {
+        error_mm = r_mm - SIDE_WALL_NOMINAL_MM;
     } else {
-        return 0.0f;
+        /* gap: keep steering as before for a short way, then hold the gyro heading */
+        return (travel - s_last_usable_mm < WALL_CENTER_GAP_HOLD_MM) ? s_last_steer_deg
+                                                                     : 0.0f;
     }
     float corr = WALL_CENTER_KP_DEG_PER_MM * error_mm;
     if (corr > WALL_CENTER_MAX_DEG)  corr = WALL_CENTER_MAX_DEG;
     if (corr < -WALL_CENTER_MAX_DEG) corr = -WALL_CENTER_MAX_DEG;
+    s_last_steer_deg = corr;
+    s_last_usable_mm = travel;
+    s_steer_fresh = true;
     return corr;
 }
 
@@ -133,14 +185,29 @@ bool motion_tick(float *left_duty, float *right_duty)
 
     /* setpoints */
     float steer = 0.0f;
-    if (s_wall_centering && s_rot.done && s_fwd.speed > 1.0f) {
-        steer = wall_centering_deg();
+    bool centering = s_wall_centering && s_rot.done && s_fwd.speed > 1.0f;
+    if (centering) {
+        steer = wall_centering_deg(!s_centering_active);
+        /* heading trim: line the gyro target up with the walls (from real readings
+         * only, not while capped) */
+        if (s_steer_fresh && fabsf(steer) < WALL_CENTER_MAX_DEG) {
+            s_heading_target_cw += WALL_HEADING_TRIM_PER_S * steer * dt;
+        }
     }
+    s_centering_active = centering;
+    s_steer_deg = steer;
     float fwd_err = s_fwd.position - dist;
     float rot_err = (s_heading_target_cw + s_rot.position + steer) - heading_cw();
     s_fwd_err = fwd_err;
     s_rot_err = rot_err;
 
+    /* about to hit a wall ahead: the planned move goes through a wall the mouse did
+     * not see (or the position is off). Stop before driving into it. */
+    if (s_fwd.speed > 1.0f && ir_wall_present(IR_FRONT) &&
+        ir_sensor_mm(IR_FRONT) < MOTION_FRONT_GUARD_MM) {
+        s_fault_reason = "wall ahead too close while driving forward";
+        return false;
+    }
     if (fabsf(fwd_err) > MOTION_MAX_FWD_ERROR_MM) {
         s_fault_reason = "forward tracking error (check motor/encoder signs)";
         return false;
@@ -174,16 +241,30 @@ bool motion_tick(float *left_duty, float *right_duty)
 
     if (s_rec_on && ++s_rec_div >= MOTION_REC_PERIOD_MS) {
         s_rec_div = 0;
-        if (s_rec_n < MOTION_REC_MAX) {
-            motion_rec_t *r = &s_rec[s_rec_n];
-            r->set_01mm = sat16(10.0f * (s_fwd_base_mm + s_fwd.position - s_rec_base_mm));
-            r->pos_01mm = sat16(10.0f * (s_fwd_base_mm + dist - s_rec_base_mm));
+        if (s_rec_ring || s_rec_n < MOTION_REC_MAX) {
+            motion_rec_t *r = &s_rec[s_rec_ring ? s_rec_head : s_rec_n];
+            float base_mm = s_rec_ring ? s_fwd_base_mm : s_rec_base_mm;
+            r->set_01mm = sat16(10.0f * (s_fwd_base_mm + s_fwd.position - base_mm));
+            r->pos_01mm = sat16(10.0f * (s_fwd_base_mm + dist - base_mm));
             r->vset_mm_s = sat16(s_fwd.speed);
             r->fwd_milli = sat16(1000.0f * fwd_out);
             r->rot_milli = sat16(1000.0f * rot_out);
-            r->rset_01deg = sat16(10.0f * (s_heading_target_cw + s_rot.position - s_rec_base_deg));
-            r->rpos_01deg = sat16(10.0f * (heading_cw() - s_rec_base_deg));
-            s_rec_n++;
+            float rset = s_heading_target_cw + s_rot.position - s_rec_base_deg;
+            float rpos = heading_cw() - s_rec_base_deg;
+            r->rset_01deg = sat16(10.0f * (s_rec_ring ? wrap180(rset) : rset));
+            r->rpos_01deg = sat16(10.0f * (s_rec_ring ? wrap180(rpos) : rpos));
+            r->irl_01mm = ir_wall_present(IR_LEFT) ? sat16(10.0f * ir_sensor_mm(IR_LEFT)) : 0;
+            r->irr_01mm = ir_wall_present(IR_RIGHT) ? sat16(10.0f * ir_sensor_mm(IR_RIGHT)) : 0;
+            r->steer_01deg = sat16(10.0f * s_steer_deg);
+            r->irf_01mm = ir_wall_present(IR_FRONT) ? sat16(10.0f * ir_sensor_mm(IR_FRONT)) : 0;
+            if (s_rec_ring) {
+                s_rec_head = (uint16_t)((s_rec_head + 1u) % MOTION_REC_MAX);
+                if (s_rec_n < MOTION_REC_MAX) {
+                    s_rec_n++;
+                }
+            } else {
+                s_rec_n++;
+            }
         }
     }
 
@@ -361,6 +442,29 @@ bool motion_turn(turn_t turn)
     return true;
 }
 
+bool motion_end_at_front_wall(void)
+{
+    if (FRONT_WALL_CENTERED_MM <= 0.0f || !ir_wall_present(IR_FRONT)) {
+        return false;
+    }
+    float to_centre = ir_sensor_mm(IR_FRONT) - FRONT_WALL_CENTERED_MM;
+    uint32_t irq = board_critical_enter();
+    if (s_fwd.done || s_fwd.distance <= 0.0f) {
+        board_critical_exit(irq);
+        return false;
+    }
+    float remaining = profile_remaining(&s_fwd);
+    float v = fabsf(s_fwd.speed);
+    float min_remaining = v * v / (2.0f * s_fwd.accel) + 2.0f;
+    float target = (to_centre > min_remaining) ? to_centre : min_remaining;
+    float extra = target - remaining;
+    if (extra > FRONT_WALL_MAX_CORRECTION_MM)  extra = FRONT_WALL_MAX_CORRECTION_MM;
+    if (extra < -FRONT_WALL_MAX_CORRECTION_MM) extra = -FRONT_WALL_MAX_CORRECTION_MM;
+    profile_extend(&s_fwd, extra);
+    board_critical_exit(irq);
+    return true;
+}
+
 bool motion_stop_at_front_wall(void)
 {
     if (control_get_mode() != CONTROL_MODE_MOTION) {
@@ -395,6 +499,19 @@ void motion_record_start(void)
     s_rec_div = 0;
     s_rec_base_mm = encoders_distance_mm();
     s_rec_base_deg = heading_cw();
+    s_rec_ring = false;
+    s_rec_on = true;
+    board_critical_exit(irq);
+}
+void motion_record_start_ring(void)
+{
+    uint32_t irq = board_critical_enter();
+    s_rec_n = 0;
+    s_rec_div = 0;
+    s_rec_head = 0;
+    s_rec_base_mm = 0.0f;
+    s_rec_base_deg = 0.0f;
+    s_rec_ring = true;
     s_rec_on = true;
     board_critical_exit(irq);
 }
@@ -402,7 +519,13 @@ void motion_record_stop(void)                 { s_rec_on = false; }
 uint16_t motion_record_count(void)            { return s_rec_n; }
 const motion_rec_t *motion_record_get(uint16_t i)
 {
-    return (i < s_rec_n) ? &s_rec[i] : &s_rec[0];
+    if (i >= s_rec_n) {
+        return &s_rec[0];
+    }
+    if (s_rec_ring && s_rec_n == MOTION_REC_MAX) {
+        return &s_rec[(s_rec_head + i) % MOTION_REC_MAX]; /* oldest first */
+    }
+    return &s_rec[i];
 }
 
 void motion_set_wall_centering(bool enabled) { s_wall_centering = enabled; }

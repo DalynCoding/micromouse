@@ -71,6 +71,14 @@ bool motion_turn(turn_t turn);
  * creep forward/back until the mouse is centred in the cell. Blocking. */
 bool motion_stop_at_front_wall(void);
 
+/* During a forward move that will stop in this cell: if the front sensor sees the far
+ * wall, move the end of the move to where the front sensor will read
+ * FRONT_WALL_CENTERED_MM (at most FRONT_WALL_MAX_CORRECTION_MM change, never shorter
+ * than the braking distance). Corrects the encoder position at every front wall,
+ * instead of running into it when the maze is a little off the nominal pitch.
+ * Returns true if the move was adjusted. */
+bool motion_end_at_front_wall(void);
+
 /* Non-blocking forward move ending at speed 0. `first_boundary_mm` = distance to the
  * first cell boundary, or MOTION_NO_BOUNDARY. */
 void motion_start_forward(float distance_mm, float max_speed_mm_s, float accel_mm_s2,
@@ -92,8 +100,16 @@ typedef struct {
     int16_t rot_milli;   /* rotation controller output, duty x 1000 */
     int16_t rset_01deg;  /* heading setpoint, 0.1 deg clockwise */
     int16_t rpos_01deg;  /* measured heading (gyro), 0.1 deg clockwise */
+    int16_t irl_01mm;    /* left side sensor distance, 0.1 mm (0 = no wall) */
+    int16_t irr_01mm;    /* right side sensor distance, 0.1 mm (0 = no wall) */
+    int16_t steer_01deg; /* wall-centring heading offset, 0.1 deg clockwise */
+    int16_t irf_01mm;    /* front sensor distance, 0.1 mm (0 = no wall) */
 } motion_rec_t;
 void motion_record_start(void);
+/* Ring mode for maze runs: records continuously, keeping the last MOTION_REC_MAX
+ * samples (for a dump after an error). Positions are relative to the current move's
+ * origin, headings wrapped to +/-180 deg. motion_record_get(0) is the oldest. */
+void motion_record_start_ring(void);
 void motion_record_stop(void);
 uint16_t motion_record_count(void);
 const motion_rec_t *motion_record_get(uint16_t i);

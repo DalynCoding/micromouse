@@ -30,7 +30,8 @@
     (CELL_SIZE_MM / 2.0f - WALL_THICKNESS_MM / 2.0f - MOUSE_BACK_TO_CENTER_MM)
 
 typedef enum {
-    APP_COUNTDOWN = 0,
+    APP_WAIT_KEY = 0,
+    APP_COUNTDOWN,
     APP_SEARCH_TO_GOAL,
     APP_SEARCH_TO_START,
     APP_SAVE,
@@ -112,6 +113,46 @@ static bool leave_start_wall(void)
     return true;
 }
 
+/* Print a whole number of tenths as "-12.3". */
+static const char *tenths_str(char *buf, int n, int v)
+{
+    int m = (v < 0) ? -v : v;
+    snprintf(buf, (size_t)n, "%s%d.%d", (v < 0) ? "-" : "", m / 10, m % 10);
+    return buf;
+}
+
+/* Search trace: one line per wall reading - where the mouse thinks it is, the walls it
+ * saw (L F R, '-' = open) with the distances, and where it goes next. */
+static void trace_cell(bool wl, bool wf, bool wr, dir_t next)
+{
+    printf("cell %u,%u %c walls %c%c%c  L%d F%d R%d mm -> %c\n", s_pose.x, s_pose.y,
+           dir_to_char(s_pose.heading), wl ? 'L' : '-', wf ? 'F' : '-', wr ? 'R' : '-',
+           (int)ir_sensor_mm(IR_LEFT), (int)ir_sensor_mm(IR_FRONT),
+           (int)ir_sensor_mm(IR_RIGHT), (next == DIR_NONE) ? '?' : dir_to_char(next));
+}
+
+/* After an error: the last few seconds of the motion recorder (ring mode), every 2nd
+ * sample. Positions are relative to the move origin, headings CW in degrees. */
+static void print_recent_motion(void)
+{
+    uint16_t n = motion_record_count();
+    printf("last %u ms of motion (oldest first):\n", (unsigned)(n * MOTION_REC_PERIOD_MS));
+    printf("t_ms,set_mm,pos_mm,hset_deg,head_deg,L_mm,F_mm,R_mm,steer,fwd_x1000,rot_x1000\n");
+    for (uint16_t i = 0; i < n; i += 2) {
+        const motion_rec_t *r = motion_record_get(i);
+        char a[12], b[12], c[12], d[12], e[12], f[12], g[12], h[12];
+        while (telemetry_pending() > 700u) { control_heartbeat(); }
+        printf("%u,%s,%s,%s,%s,%s,%s,%s,%s,%d,%d\n", (unsigned)(i * MOTION_REC_PERIOD_MS),
+               tenths_str(a, sizeof a, r->set_01mm), tenths_str(b, sizeof b, r->pos_01mm),
+               tenths_str(c, sizeof c, r->rset_01deg), tenths_str(d, sizeof d, r->rpos_01deg),
+               tenths_str(e, sizeof e, r->irl_01mm), tenths_str(f, sizeof f, r->irf_01mm),
+               tenths_str(g, sizeof g, r->irr_01mm), tenths_str(h, sizeof h, r->steer_01deg),
+               r->fwd_milli, r->rot_milli);
+    }
+    while (telemetry_pending() > 700u) { control_heartbeat(); }
+    printf("motion end (tx dropped %lu)\n", (unsigned long)telemetry_dropped());
+}
+
 static void print_pose(const char *what)
 {
     printf("%s (%u,%u) %c\n", what, s_pose.x, s_pose.y, dir_to_char(s_pose.heading));
@@ -130,14 +171,27 @@ static bool search(target_t target)
     bool wl, wf, wr;
     sense_walls(&wl, &wf, &wr);
     dir_t next = planner_search_step(&s_maze, &s_flood, s_pose, target, wl, wf, wr);
+    trace_cell(wl, wf, wr, next);
 
     while (!planner_at_target(&s_maze, s_pose, target)) {
         if (next == DIR_NONE) {
             print_pose("no path from");
             return false;
         }
+        dir_t before = s_pose.heading;
         if (!turn_to(next, wf)) {
             return false;
+        }
+        if (s_pose.heading != before) {
+            /* Re-read the walls after the turn: centred in the cell (front wall at
+             * 49 mm, sides at 69 mm) the readings are better than the ones taken on
+             * the move, and a side wall missed then would now be straight ahead. */
+            sense_walls(&wl, &wf, &wr);
+            next = planner_search_step(&s_maze, &s_flood, s_pose, target, wl, wf, wr);
+            trace_cell(wl, wf, wr, next);
+            if (next != s_pose.heading) {
+                continue; /* the map changed: turn again (or give up on DIR_NONE) */
+            }
         }
 
         motion_start_forward(CELL_SIZE_MM, SEARCH_SPEED_MM_S, SEARCH_ACCEL_MM_S2,
@@ -152,8 +206,11 @@ static bool search(target_t target)
                 s_pose = pose_forward(s_pose, 1);
                 sense_walls(&wl, &wf, &wr);
                 next = planner_search_step(&s_maze, &s_flood, s_pose, target, wl, wf, wr);
+                trace_cell(wl, wf, wr, next);
                 if (!planner_at_target(&s_maze, s_pose, target) && next == s_pose.heading) {
                     motion_extend_mm(CELL_SIZE_MM); /* keep going straight */
+                } else if (wf) {
+                    motion_end_at_front_wall(); /* stop on the wall, not the encoders */
                 }
             }
         }
@@ -193,6 +250,53 @@ static bool run_path(const path_t *path, float speed_mm_s)
     return true;
 }
 
+/* Print the maze map: --- / | wall, ... / : unknown, blank = open; S start, G goal,
+ * the mouse as ^ > v <. North (y = size-1) at the top. */
+static void print_maze(void)
+{
+    char line[4 * MAZE_SIZE_CELLS + 2];
+    for (int y = MAZE_SIZE_CELLS - 1; y >= -1; y--) {
+        /* wall row above row y (for y = -1: the south edge of row 0) */
+        int wy = (y >= 0) ? y : 0;
+        dir_t wd = (y >= 0) ? DIR_N : DIR_S;
+        int n = 0;
+        for (int x = 0; x < MAZE_SIZE_CELLS; x++) {
+            const char *seg = !maze_wall_known(&s_maze, x, wy, wd) ? "..."
+                            : maze_has_wall(&s_maze, x, wy, wd)    ? "---" : "   ";
+            line[n++] = '+';
+            line[n++] = seg[0]; line[n++] = seg[1]; line[n++] = seg[2];
+        }
+        line[n++] = '+';
+        line[n] = '\0';
+        while (telemetry_pending() > 700u) { control_heartbeat(); }
+        printf("%s\n", line);
+        if (y < 0) {
+            break;
+        }
+        /* the cells of row y */
+        n = 0;
+        for (int x = 0; x < MAZE_SIZE_CELLS; x++) {
+            line[n++] = !maze_wall_known(&s_maze, x, y, DIR_W) ? ':'
+                      : maze_has_wall(&s_maze, x, y, DIR_W)    ? '|' : ' ';
+            char c = ' ';
+            if (x == s_pose.x && y == s_pose.y) {
+                c = "^>v<"[s_pose.heading];
+            } else if (x == 0 && y == 0) {
+                c = 'S';
+            } else if (maze_is_goal(&s_maze, x, y)) {
+                c = 'G';
+            }
+            line[n++] = ' '; line[n++] = c; line[n++] = ' ';
+        }
+        int ex = MAZE_SIZE_CELLS - 1;
+        line[n++] = !maze_wall_known(&s_maze, ex, y, DIR_E) ? ':'
+                  : maze_has_wall(&s_maze, ex, y, DIR_E)    ? '|' : ' ';
+        line[n] = '\0';
+        while (telemetry_pending() > 700u) { control_heartbeat(); }
+        printf("%s\n", line);
+    }
+}
+
 static bool save_maze(void)
 {
     motion_disable(); /* flash erase stalls the CPU for 1-2 s: motors must be off */
@@ -207,6 +311,24 @@ static bool save_maze(void)
 /* ------------------------------------------------------------------------ */
 /* states                                                                    */
 /* ------------------------------------------------------------------------ */
+
+/* The maze program does not start on its own: flashing or reset would otherwise
+ * drive the robot off the bench. Press and RELEASE KEY to start the countdown. */
+static void state_wait_key(void)
+{
+    static bool prompted, pressed;
+    if (!prompted) {
+        prompted = true;
+        printf("maze program: place the robot in the start cell, back against the wall,\n"
+               "then press and release KEY\n");
+        led_set_pattern(LED_PATTERN_SLOW);
+    }
+    if (button_level() == (uint8_t)BUTTON_PRESSED_LEVEL) {
+        pressed = true;
+    } else if (pressed) {
+        s_state = APP_COUNTDOWN;
+    }
+}
 
 static void state_countdown(void)
 {
@@ -266,8 +388,17 @@ static void state_search_to_goal(void)
         fail("motion enable failed");
         return;
     }
+    motion_record_start_ring(); /* dumped after an error */
     if (!leave_start_wall() || !search(TARGET_GOAL)) {
         fail("search to goal failed");
+        return;
+    }
+    if (APP_STOP_AT_GOAL) {
+        motion_disable();
+        print_maze();
+        printf("stopped at the goal (APP_STOP_AT_GOAL)\n");
+        led_set_pattern(LED_PATTERN_SLOW);
+        s_state = APP_DONE;
         return;
     }
     s_state = APP_SEARCH_TO_START;
@@ -355,7 +486,7 @@ void app_init(void)
     maze_init(&s_maze, MAZE_SIZE_CELLS, MAZE_SIZE_CELLS);
     control_start();
 
-    s_state = APP_COUNTDOWN;
+    s_state = APP_WAIT_KEY;
     s_error_printed = false;
 
     if (TEST_MODE != TEST_MODE_NONE) {
@@ -404,6 +535,7 @@ void app_run(void)
     }
 
     switch (s_state) {
+    case APP_WAIT_KEY:        state_wait_key();        break;
     case APP_COUNTDOWN:       state_countdown();       break;
     case APP_SEARCH_TO_GOAL:  state_search_to_goal();  break;
     case APP_SEARCH_TO_START: state_search_to_start(); break;
@@ -413,6 +545,7 @@ void app_run(void)
         break;
     case APP_ERROR:
         if (!s_error_printed) {
+            motion_record_stop();
             led_set_pattern(LED_PATTERN_ERROR);
             printf("ERROR: %s", s_error_reason);
             if (control_faulted()) {
@@ -420,6 +553,8 @@ void app_run(void)
             }
             printf("\n");
             print_pose("at");
+            print_maze();
+            print_recent_motion();
             s_error_printed = true;
         }
         break;

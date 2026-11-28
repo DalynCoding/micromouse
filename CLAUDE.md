@@ -28,8 +28,9 @@ docs/         notes, calibration logs
   **User button: KEY on PA0** (besides BOOT0 and NRST). PA0 is unused on the PCB, so KEY
   can serve as a start or mode button. **Measured (2026-11-21): KEY shorts PA0 to GND,
   no pull resistor on the board → internal pull-up, pressed = 0** (`BUTTON_PULL_UP`,
-  `BUTTON_PRESSED_LEVEL 0` in `config.h`). Until the button is used, the mouse is
-  started by pressing reset.
+  `BUTTON_PRESSED_LEVEL 0` in `config.h`). KEY is the start button: the maze program
+  and the motion test modes wait for a press-and-release after reset (flashing resets
+  the MCU, so nothing drives off the bench).
 - **Drive:** 4-wheel skid steer. One Pololu micro metal gearmotor per side with a Pololu
   magnetic encoder on the motor shaft (12 counts per motor-shaft revolution with 4x
   decoding: both edges of both channels). Each gearbox output shaft has a 15-tooth
@@ -257,6 +258,26 @@ motor itself** – pivots popped the connection open mid-turn (no counts, no dri
 re-soldered, motor test passes (≈57 mm/s both ways). Next: wall centring
 (`WALL_CENTER_KP_DEG_PER_MM`), then raise speeds (real no-load top speed ≈250–330 mm/s,
 below `SEARCH_SPEED_MM_S`).
+2026-11-27 (evening) – **wall centring on, first maze runs: two clean searches to the goal.**
+Centring (`WALL_CENTER_KP_DEG_PER_MM 0.3`, `TEST_MODE_WALL_CENTER`) pulls a 21–26 mm
+offset in within ~0.5 s at 100 mm/s. The styrofoam practice maze has gaps at every cell
+joint; side readings swing 30–50 mm there, so a reading is only used when it is near
+nominal and steady (`WALL_CENTER_MAX_OFFSET_MM`, `_EDGE_MM`, `_HOLDOFF_MM`), the last
+offset is held through gaps (`WALL_CENTER_GAP_HOLD_MM`) and a slow heading trim
+(`WALL_HEADING_TRIM_PER_S`) lines the gyro up with the walls. Maze program: starts on KEY,
+`APP_STOP_AT_GOAL 1`, search 150 mm/s; prints a per-cell trace (`cell x,y H walls LFR …`),
+the maze map, and after an error the last 8 s of motion (ring recorder). Search
+re-reads the walls after every turn; a forward move that stops at a front wall ends on
+the front sensor (`motion_end_at_front_wall`); `MOTION_FRONT_GUARD_MM` faults before
+hitting a wall. Run 1 (no front-wall stop) lost its position after pushing into walls;
+run 2 tripped the guard at (0,2) – the front wall came ~30 mm early (practice maze not
+to the nominal pitch); runs 3–4 searched (0,0) → (4,4) identically, maps consistent
+with the real maze. Gyro bias ≈ −3.9 dps, steady between runs. Seen in the traces: front
+readings at the sense point range 99–170 mm (nominal ~140) because the practice cells
+vary, so a front wall near 170 mm can be missed on the move (re-sense after the turn
+fixed the one at (5,2)); corridor width varies (L+R 119–157 mm). Next: consider
+`WALL_SENSE_PAST_BOUNDARY_MM` 40 → ~60 (front ~120 mm at the sense point), then the full
+sequence (`APP_STOP_AT_GOAL 0`).
 
 ## Firmware architecture
 
@@ -286,8 +307,9 @@ App/
 - **Maze:** walls stored per cell as N/E/S/W bits plus "known" bits. Floodfill (BFS from
   the goal) treats unknown walls as **open** while searching and **closed** for the fast
   run. Prefer straight moves on ties.
-- **Run sequence:** reset → 2 s countdown (LED blink) + gyro bias calibration → search to
-  centre → search back to start → save maze to flash → fast runs.
+- **Run sequence:** reset → press and release KEY → 2 s countdown (LED blink) + gyro bias
+  calibration → search to centre → search back to start → save maze to flash → fast runs.
+  `APP_STOP_AT_GOAL 1` (first maze runs) stops at the goal and prints the maze map.
 - **Storage:** maze saved to the last flash sector (sector 7, 0x08060000). Erasing takes
   seconds – only do it while stopped.
 
