@@ -36,6 +36,7 @@
 #define TEST_MODE_WALL_CENTER    12  /* drive a walled corridor with wall centring on   */
 #define TEST_MODE_GYRO_SCALE     13  /* GYRO_SCALE_TURNS right pivots, KEY, same left    */
 #define TEST_MODE_SMOOTH_TURN    14  /* 1 cell, smooth 90 deg turn, 1 cell (L corridor)  */
+#define TEST_MODE_CTRL_COMPARE   15  /* all controller-comparison tests, one per KEY press */
 
 #define TEST_MODE                 TEST_MODE_NONE
 
@@ -51,6 +52,7 @@
 #define CTRL_PID_NO_FF            1
 #define CTRL_P_FF                 2
 #define CTRL_P_ONLY               3
+#define CTRL_RUNTIME              4   /* TEST_MODE_CTRL_COMPARE: variant chosen per test */
 
 #define CTRL_VARIANT              CTRL_TUNED
 
@@ -62,6 +64,8 @@
 #define CTRL_VARIANT_NAME         "CTRL_P_FF"
 #elif CTRL_VARIANT == CTRL_P_ONLY
 #define CTRL_VARIANT_NAME         "CTRL_P_ONLY"
+#elif CTRL_VARIANT == CTRL_RUNTIME
+#define CTRL_VARIANT_NAME         "CTRL_RUNTIME"
 #else
 #error "unknown CTRL_VARIANT"
 #endif

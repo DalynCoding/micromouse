@@ -52,6 +52,9 @@ void control_heartbeat(void);
 bool control_faulted(void);
 const char *control_fault_reason(void);
 void control_raise_fault(const char *reason);
+/* Clear a latched fault (motors stay off). Only for the comparison test sequence, where
+ * an untuned controller may fault and the next test must still run. */
+void control_clear_fault(void);
 
 /* Ticks since start, and the longest tick execution time seen (us). */
 uint32_t control_tick_count(void);

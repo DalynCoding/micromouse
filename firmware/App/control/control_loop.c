@@ -49,6 +49,13 @@ void control_start(void)
     board_start_control_tick();
 }
 
+void control_clear_fault(void)
+{
+    s_mode = CONTROL_MODE_OFF;
+    s_fault = false;
+    s_fault_reason = "";
+}
+
 void control_raise_fault(const char *reason)
 {
     motors_stop();

@@ -28,6 +28,7 @@ static uint32_t s_last_print_ms;
 static uint32_t s_counter;
 static int s_phase = -1;
 static bool s_done;
+static bool s_key_pressed; /* motion_test_ready(): KEY went down in this wait */
 
 /* Format v with `decimals` (0..5) digits after the point, no float printf needed. */
 static const char *fmt(char *buf, int n, float v, int decimals)
@@ -540,18 +541,19 @@ static void warn_forward_speed(float speed_mm_s)
 static bool motion_test_ready(uint32_t now)
 {
     if (s_phase == -3) {
+        s_key_pressed = false;
         printf("motion test: place the robot, then press and release KEY to start\n");
         led_set_pattern(LED_PATTERN_SLOW);
         s_phase = -2;
         return false;
     }
     if (s_phase == -2) {
-        static bool pressed;
         bool down = (button_level() == (uint8_t)BUTTON_PRESSED_LEVEL);
         if (down) {
-            pressed = true;
-        } else if (pressed) {
-            printf("starting (%s): hands off, keep still (gyro calibration)\n", CTRL_VARIANT_NAME);
+            s_key_pressed = true;
+        } else if (s_key_pressed) {
+            printf("starting (%s): hands off, keep still (gyro calibration)\n",
+                   motion_ctrl_variant_name());
             s_t0_ms = now;
             s_phase = -1;
         }
@@ -972,6 +974,56 @@ static void test_dist_cal(uint32_t now)
     s_done = true;
 }
 
+#if TEST_MODE == TEST_MODE_CTRL_COMPARE
+/* Controller comparison (docs/results/RUNBOOK.md): every test of the comparison in one
+ * build - each KEY press runs the next step with its controller variant, so the
+ * ST-Link only has to be connected once. A latched fault from an untuned variant is
+ * cleared before the next step. */
+enum { CMP_FORWARD, CMP_TURN, CMP_WALL };
+static const struct { uint8_t test; uint8_t variant; } k_cmp[] = {
+    { CMP_FORWARD, CTRL_TUNED }, { CMP_FORWARD, CTRL_PID_NO_FF },
+    { CMP_FORWARD, CTRL_P_FF },  { CMP_FORWARD, CTRL_P_ONLY },
+    { CMP_TURN, CTRL_TUNED },    { CMP_TURN, CTRL_PID_NO_FF },
+    { CMP_TURN, CTRL_P_FF },     { CMP_TURN, CTRL_P_ONLY },
+    { CMP_WALL, CTRL_TUNED },
+};
+#define CMP_STEPS ((int)(sizeof k_cmp / sizeof k_cmp[0]))
+
+static void test_ctrl_compare(uint32_t now)
+{
+    static int step = -1;
+    static bool finished;
+    if (finished) {
+        return;
+    }
+    if (step < 0 || s_done) {
+        step++;
+        if (step >= CMP_STEPS) {
+            printf("\n=== comparison sequence done\n");
+            led_set_pattern(LED_PATTERN_SLOW);
+            finished = true;
+            return;
+        }
+        control_clear_fault();
+        motion_set_ctrl_variant(k_cmp[step].variant);
+        static const char *const names[] = { "forward test", "turn test", "wall centre test" };
+        printf("\n=== step %d/%d: %s: %s\n", step + 1, CMP_STEPS, names[k_cmp[step].test],
+               motion_ctrl_variant_name());
+        printf("controller: %s\n", motion_ctrl_variant_name());
+        printf(k_cmp[step].test == CMP_WALL
+                   ? "put the mouse ~20 mm off-centre at the start of the corridor\n"
+                   : "put the mouse on the start mark, lined up with the heading tape\n");
+        s_done = false;
+        s_phase = -3;
+    }
+    switch (k_cmp[step].test) {
+    case CMP_FORWARD: test_motion_forward(now); break;
+    case CMP_TURN:    test_motion_turn(now);    break;
+    default:          test_wall_center(now);    break;
+    }
+}
+#endif
+
 /* ------------------------------------------------------------------------ */
 
 void hw_test_init(void)
@@ -982,7 +1034,8 @@ void hw_test_init(void)
     s_phase = -1;
 #if TEST_MODE == TEST_MODE_MOTION_FORWARD || TEST_MODE == TEST_MODE_MOTION_TURN || \
     TEST_MODE == TEST_MODE_DIST_CAL || TEST_MODE == TEST_MODE_WALL_CENTER || \
-    TEST_MODE == TEST_MODE_GYRO_SCALE || TEST_MODE == TEST_MODE_SMOOTH_TURN
+    TEST_MODE == TEST_MODE_GYRO_SCALE || TEST_MODE == TEST_MODE_SMOOTH_TURN || \
+    TEST_MODE == TEST_MODE_CTRL_COMPARE
     s_phase = -3; /* wait for KEY before moving (motion_test_ready) */
 #endif
     s_done = false;
@@ -1009,6 +1062,9 @@ void hw_test_run(void)
     case TEST_MODE_WALL_CENTER:    test_wall_center(now);    break;
     case TEST_MODE_GYRO_SCALE:     test_gyro_scale(now);     break;
     case TEST_MODE_SMOOTH_TURN:    test_smooth_turn(now);    break;
+#if TEST_MODE == TEST_MODE_CTRL_COMPARE
+    case TEST_MODE_CTRL_COMPARE:   test_ctrl_compare(now);   break;
+#endif
     default:                                                 break;
     }
 }

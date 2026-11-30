@@ -156,6 +156,10 @@ float motion_rotation_error_deg(void);
 /* How far wall centring's heading trim has moved the gyro heading target from the
  * nearest multiple of 90 deg (deg CW): the gyro drift (or skew) seen by the walls. */
 float motion_heading_trim_deg(void);
+/* Controller variant (see CTRL_VARIANT in config.h). Only a CTRL_RUNTIME build can
+ * switch it (while motion is off; it applies at the next motion_enable()). */
+const char *motion_ctrl_variant_name(void);
+bool motion_set_ctrl_variant(uint8_t variant);
 
 const char *motion_fault_reason(void);
 

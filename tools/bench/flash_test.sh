@@ -2,8 +2,9 @@
 # Build and flash one controller-comparison test (docs/results/RUNBOOK.md).
 #
 #   tools/bench/flash_test.sh <variant> <test>
-#     variant: tuned | pid_noff | p_ff | p_only
-#     test:    forward | turn | wall | maze
+#     variant: tuned | pid_noff | p_ff | p_only | runtime
+#     test:    forward | turn | wall | maze | compare
+#   tools/bench/flash_test.sh runtime compare   (all comparison tests, one per KEY)
 #
 # Sets CTRL_VARIANT and TEST_MODE in firmware/App/config.h, builds headless with
 # STM32CubeIDE, flashes over the ST-Link, and ALWAYS puts config.h back to
@@ -13,7 +14,7 @@
 # Override tool paths with CUBEIDE=..., STM32_PROGRAMMER=..., CUBEIDE_WS=...
 set -euo pipefail
 
-usage() { sed -n '2,8p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+usage() { sed -n '2,9p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
 [ $# -eq 2 ] || usage
 
 case "$1" in
@@ -21,6 +22,7 @@ case "$1" in
     pid_noff) VARIANT=CTRL_PID_NO_FF ;;
     p_ff)     VARIANT=CTRL_P_FF ;;
     p_only)   VARIANT=CTRL_P_ONLY ;;
+    runtime)  VARIANT=CTRL_RUNTIME ;;
     *) echo "unknown variant '$1'"; usage ;;
 esac
 case "$2" in
@@ -28,10 +30,14 @@ case "$2" in
     turn)    MODE=TEST_MODE_MOTION_TURN ;;
     wall)    MODE=TEST_MODE_WALL_CENTER ;;
     maze)    MODE=TEST_MODE_NONE ;;
+    compare) MODE=TEST_MODE_CTRL_COMPARE ;;
     *) echo "unknown test '$2'"; usage ;;
 esac
 if [ "$MODE" = TEST_MODE_NONE ] && [ "$VARIANT" != CTRL_TUNED ]; then
     echo "the maze program only runs with the tuned controller"; exit 2
+fi
+if [ "$MODE" = TEST_MODE_CTRL_COMPARE ] && [ "$VARIANT" != CTRL_RUNTIME ]; then
+    echo "the compare sequence needs the 'runtime' variant"; exit 2
 fi
 
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)

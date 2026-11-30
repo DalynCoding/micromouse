@@ -14,6 +14,36 @@ generated afterwards by `tools/plots/make_plots.py`.
 | E. Full maze run, tuned × 1 | 1 | 7 min |
 | F. Make the plots | – | 2 min |
 
+## Quick method (used 2026-11-29): one flash, about 10 minutes
+
+This runs every comparison test from **one build**, so the ST-Link only has to be
+connected once:
+
+1. Start the log:
+   ```
+   picocom -b 9600 /dev/rfcomm0 --logfile docs/results/logs/raw/compare_session.txt
+   ```
+2. With the ST-Link connected, flash the comparison build:
+   ```
+   tools/bench/flash_test.sh runtime compare
+   ```
+   Then unplug the ST-Link.
+3. The mouse prints `=== step 1/9 …`. For each step: put the mouse on the mark (step 9:
+   about 20 mm off-centre in the corridor), press and release KEY, and wait about 15 s
+   after it stops while it sends its data.
+
+   | Steps | Test |
+   |---|---|
+   | 1–4 | forward, in the order tuned, PID no FF, P + FF, P only |
+   | 5–8 | turns, in the same order |
+   | 9 | wall centring, tuned |
+
+   A fault from an untuned variant is cleared before the next step.
+4. Split the session into one log per step, `fwd_<tag>_1.txt` and so on. The `=== step`
+   lines mark the boundaries; a few lines of Python do it.
+
+The rest of this runbook is the longer per-variant procedure, with 3 repeats each.
+
 The four controller variants (`CTRL_VARIANT` in `firmware/App/config.h`):
 
 | Variant | Script name | What it is | File tag |

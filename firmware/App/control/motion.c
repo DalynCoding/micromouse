@@ -99,8 +99,15 @@ static float wrap180(float deg)
 #define C_MAX_FWD_ERR     MOTION_MAX_FWD_ERROR_MM
 #define C_MAX_ROT_ERR     MOTION_MAX_ROT_ERROR_DEG
 #else
+#if CTRL_VARIANT == CTRL_RUNTIME
+/* TEST_MODE_CTRL_COMPARE: one build runs every variant, chosen before each test */
+static volatile uint8_t s_ctrl_variant = CTRL_TUNED;
+#define C_USE_FF          (s_ctrl_variant == CTRL_TUNED || s_ctrl_variant == CTRL_P_FF)
+#define C_USE_ID          (s_ctrl_variant == CTRL_TUNED || s_ctrl_variant == CTRL_PID_NO_FF)
+#else
 #define C_USE_FF          (CTRL_VARIANT == CTRL_P_FF)
 #define C_USE_ID          (CTRL_VARIANT == CTRL_PID_NO_FF)
+#endif
 #define C_FWD_KP          FWD_KP_PER_MM
 #define C_FWD_KI          (C_USE_ID ? FWD_KI_PER_MM_S : 0.0f)
 #define C_FWD_KD          (C_USE_ID ? FWD_KD_PER_MM_S : 0.0f)
@@ -699,4 +706,30 @@ float motion_heading_trim_deg(void)
 {
     float t = s_heading_target_cw;
     return t - 90.0f * roundf(t / 90.0f);
+}
+
+/* Controller variant in use (TEST_MODE_CTRL_COMPARE switches it between tests). */
+const char *motion_ctrl_variant_name(void)
+{
+#if CTRL_VARIANT == CTRL_RUNTIME
+    static const char *const names[] = { "CTRL_TUNED", "CTRL_PID_NO_FF", "CTRL_P_FF",
+                                         "CTRL_P_ONLY" };
+    return (s_ctrl_variant < 4u) ? names[s_ctrl_variant] : "CTRL_?";
+#else
+    return CTRL_VARIANT_NAME;
+#endif
+}
+
+bool motion_set_ctrl_variant(uint8_t variant)
+{
+#if CTRL_VARIANT == CTRL_RUNTIME
+    if (variant > CTRL_P_ONLY || control_get_mode() == CONTROL_MODE_MOTION) {
+        return false; /* takes effect at the next motion_enable() */
+    }
+    s_ctrl_variant = variant;
+    return true;
+#else
+    (void)variant;
+    return false;
+#endif
 }
