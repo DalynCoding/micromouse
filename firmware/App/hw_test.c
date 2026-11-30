@@ -551,7 +551,7 @@ static bool motion_test_ready(uint32_t now)
         if (down) {
             pressed = true;
         } else if (pressed) {
-            printf("starting: hands off, keep still (gyro calibration)\n");
+            printf("starting (%s): hands off, keep still (gyro calibration)\n", CTRL_VARIANT_NAME);
             s_t0_ms = now;
             s_phase = -1;
         }
@@ -988,6 +988,7 @@ void hw_test_init(void)
     s_done = false;
     led_set_pattern(LED_PATTERN_SLOW);
     printf("hardware test mode %d\n", TEST_MODE);
+    printf("controller: %s\n", CTRL_VARIANT_NAME);
 }
 
 void hw_test_run(void)

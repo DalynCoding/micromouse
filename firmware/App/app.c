@@ -458,6 +458,13 @@ static bool save_maze(void)
 static void state_wait_key(void)
 {
     static bool prompted, pressed;
+#if CTRL_VARIANT != CTRL_TUNED
+    /* a test controller variant must never run the maze */
+    printf("WARNING: CTRL_VARIANT is %s - the maze program needs CTRL_TUNED\n",
+           CTRL_VARIANT_NAME);
+    fail("maze program refused: CTRL_VARIANT is not CTRL_TUNED");
+    return;
+#endif
     if (!prompted) {
         prompted = true;
         printf("maze program: place the robot in the start cell, back against the wall,\n"
@@ -648,6 +655,7 @@ void app_init(void)
     ir_sensors_init();
     bool imu = imu_init();
     printf("imu %s (WHO_AM_I 0x%02X)\n", imu ? "ok" : "FAILED", imu_who_am_i());
+    printf("controller: %s\n", CTRL_VARIANT_NAME);
 
     control_init();
     motion_init();

@@ -322,6 +322,14 @@ is about the limit: outer wheels run ~1.4× the centre speed in a half-cell turn
 within 1.5 mm. Times (practice maze): search to goal 72.1 s, back 29.7 s, **fast run with
 smooth turns 20.3 s** (22 cells). No position correction inside a segment run yet – next:
 wall-end (post) landmarks before turns, an S-bend test, per-turn trace in fast runs.
+2026-11-29 – **report tooling.** `CTRL_VARIANT` (`config.h`): test-only controller variants
+for the before/after comparison – `CTRL_TUNED` (default; controller machine code verified
+identical to before), `CTRL_PID_NO_FF`, `CTRL_P_FF`, `CTRL_P_ONLY` (looser tracking-fault
+limits in variant builds; the maze program refuses to run unless tuned). Every test prints
+`controller: …`. `tools/bench/flash_test.sh <variant> <test>` builds + flashes one test
+and restores `config.h`; `docs/results/RUNBOOK.md` is the bench procedure;
+`tools/plots/make_plots.py` turns `docs/results/logs/*.txt` into metrics and figures
+(F1–F6); `docs/results/RESULTS.md` holds the tuning history and control structure.
 
 ## Firmware architecture
 

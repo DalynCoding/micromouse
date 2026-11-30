@@ -79,6 +79,45 @@ static float wrap180(float deg)
     return deg;
 }
 
+/* Controller variant (CTRL_VARIANT in config.h). CTRL_TUNED maps every name straight to
+ * the tuned constant, so it compiles to the normal controller; the test variants
+ * switch terms off for the report's before/after comparison. */
+#if CTRL_VARIANT == CTRL_TUNED
+#define C_FWD_KP          FWD_KP_PER_MM
+#define C_FWD_KI          FWD_KI_PER_MM_S
+#define C_FWD_KD          FWD_KD_PER_MM_S
+#define C_ROT_KP          ROT_KP_PER_DEG
+#define C_ROT_KI          ROT_KI_PER_DEG_S
+#define C_ROT_KD          ROT_KD_PER_DEG_S
+#define C_FWD_STATIC      FWD_STATIC_DUTY
+#define C_FWD_FF          FWD_FF_PER_MM_S
+#define C_FWD_ACCEL_FF    FWD_ACCEL_FF_PER_MM_S2
+#define C_ROT_STATIC      ROT_STATIC_DUTY
+#define C_SMOOTH_STATIC   SMOOTH_ROT_STATIC_DUTY
+#define C_ROT_FF          ROT_FF_PER_DEG_S
+#define C_ROT_ACCEL_FF    ROT_ACCEL_FF_PER_DEG_S2
+#define C_MAX_FWD_ERR     MOTION_MAX_FWD_ERROR_MM
+#define C_MAX_ROT_ERR     MOTION_MAX_ROT_ERROR_DEG
+#else
+#define C_USE_FF          (CTRL_VARIANT == CTRL_P_FF)
+#define C_USE_ID          (CTRL_VARIANT == CTRL_PID_NO_FF)
+#define C_FWD_KP          FWD_KP_PER_MM
+#define C_FWD_KI          (C_USE_ID ? FWD_KI_PER_MM_S : 0.0f)
+#define C_FWD_KD          (C_USE_ID ? FWD_KD_PER_MM_S : 0.0f)
+#define C_ROT_KP          ROT_KP_PER_DEG
+#define C_ROT_KI          (C_USE_ID ? ROT_KI_PER_DEG_S : 0.0f)
+#define C_ROT_KD          (C_USE_ID ? ROT_KD_PER_DEG_S : 0.0f)
+#define C_FWD_STATIC      (C_USE_FF ? FWD_STATIC_DUTY : 0.0f)
+#define C_FWD_FF          (C_USE_FF ? FWD_FF_PER_MM_S : 0.0f)
+#define C_FWD_ACCEL_FF    (C_USE_FF ? FWD_ACCEL_FF_PER_MM_S2 : 0.0f)
+#define C_ROT_STATIC      (C_USE_FF ? ROT_STATIC_DUTY : 0.0f)
+#define C_SMOOTH_STATIC   (C_USE_FF ? SMOOTH_ROT_STATIC_DUTY : 0.0f)
+#define C_ROT_FF          (C_USE_FF ? ROT_FF_PER_DEG_S : 0.0f)
+#define C_ROT_ACCEL_FF    (C_USE_FF ? ROT_ACCEL_FF_PER_DEG_S2 : 0.0f)
+#define C_MAX_FWD_ERR     CTRL_VARIANT_MAX_FWD_ERROR_MM
+#define C_MAX_ROT_ERR     CTRL_VARIANT_MAX_ROT_ERROR_DEG
+#endif
+
 static int16_t sat16(float v)
 {
     if (v > 32767.0f)  return 32767;
@@ -289,17 +328,17 @@ bool motion_tick(float *left_duty, float *right_duty)
         s_fault_reason = "wall ahead too close while driving forward";
         return false;
     }
-    if (fabsf(fwd_err) > MOTION_MAX_FWD_ERROR_MM) {
+    if (fabsf(fwd_err) > C_MAX_FWD_ERR) {
         s_fault_reason = "forward tracking error (check motor/encoder signs)";
         return false;
     }
-    if (fabsf(rot_err) > MOTION_MAX_ROT_ERROR_DEG) {
+    if (fabsf(rot_err) > C_MAX_ROT_ERR) {
         s_fault_reason = "rotation tracking error (check gyro sign)";
         return false;
     }
 
-    float fwd_static = (s_fwd.speed > 1.0f) ? FWD_STATIC_DUTY
-                     : (s_fwd.speed < -1.0f) ? -FWD_STATIC_DUTY : 0.0f;
+    float fwd_static = (s_fwd.speed > 1.0f) ? C_FWD_STATIC
+                     : (s_fwd.speed < -1.0f) ? -C_FWD_STATIC : 0.0f;
     /* During a pivot the rotation has priority: the tires skid, so the forward
      * position drifts a few mm. Holding it hard (integral, big output) takes the drive
      * away from one side and stalls the turn (recorded 2026-11-27). */
@@ -312,13 +351,13 @@ bool motion_tick(float *left_duty, float *right_duty)
         if (fwd_corr > FWD_HOLD_IN_TURN_MAX_DUTY)  fwd_corr = FWD_HOLD_IN_TURN_MAX_DUTY;
         if (fwd_corr < -FWD_HOLD_IN_TURN_MAX_DUTY) fwd_corr = -FWD_HOLD_IN_TURN_MAX_DUTY;
     }
-    float fwd_out = fwd_static + FWD_FF_PER_MM_S * s_fwd.speed +
-                    FWD_ACCEL_FF_PER_MM_S2 * s_fwd.accel_now + fwd_corr;
-    float rot_static_duty = s_smooth ? SMOOTH_ROT_STATIC_DUTY : ROT_STATIC_DUTY;
+    float fwd_out = fwd_static + C_FWD_FF * s_fwd.speed +
+                    C_FWD_ACCEL_FF * s_fwd.accel_now + fwd_corr;
+    float rot_static_duty = s_smooth ? C_SMOOTH_STATIC : C_ROT_STATIC;
     float rot_static = (s_rot.speed > 1.0f) ? rot_static_duty
                      : (s_rot.speed < -1.0f) ? -rot_static_duty : 0.0f;
-    float rot_out = rot_static + ROT_FF_PER_DEG_S * s_rot.speed +
-                    ROT_ACCEL_FF_PER_DEG_S2 * s_rot.accel_now +
+    float rot_out = rot_static + C_ROT_FF * s_rot.speed +
+                    C_ROT_ACCEL_FF * s_rot.accel_now +
                     pid_update(&s_rot_pid, rot_err, dt);
     /* Steering has priority: if forward + rotation would push a side past
      * MOTOR_MAX_DUTY, cut the forward part instead of letting the motor clamp eat the
@@ -391,9 +430,9 @@ void motion_reset_controllers(void)
     s_seg_count = 0;
     s_seg_next = 0;
     s_smooth = false;
-    pid_init(&s_fwd_pid, FWD_KP_PER_MM, FWD_KI_PER_MM_S, FWD_KD_PER_MM_S,
+    pid_init(&s_fwd_pid, C_FWD_KP, C_FWD_KI, C_FWD_KD,
              0.2f, OUTPUT_LIMIT_DUTY);
-    pid_init(&s_rot_pid, ROT_KP_PER_DEG, ROT_KI_PER_DEG_S, ROT_KD_PER_DEG_S,
+    pid_init(&s_rot_pid, C_ROT_KP, C_ROT_KI, C_ROT_KD,
              0.2f, OUTPUT_LIMIT_DUTY);
     profile_reset(&s_fwd);
     profile_reset(&s_rot);

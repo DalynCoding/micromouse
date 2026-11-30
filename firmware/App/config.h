@@ -39,6 +39,38 @@
 
 #define TEST_MODE                 TEST_MODE_NONE
 
+/* Controller variant - TEST BUILDS ONLY, for the before/after comparison in the report
+ * (docs/results/RUNBOOK.md). Anything other than CTRL_TUNED overrides parts of the
+ * forward and rotation controllers inside motion.c; the tuned constants below are not
+ * changed. The maze program (TEST_MODE_NONE) refuses to run unless CTRL_TUNED.
+ *   CTRL_TUNED      PID + static + velocity + acceleration feed-forward (normal)
+ *   CTRL_PID_NO_FF  tuned PID gains, every feed-forward term 0
+ *   CTRL_P_FF       feed-forward on, Ki = Kd = 0
+ *   CTRL_P_ONLY     Kp only: no I, no D, no feed-forward */
+#define CTRL_TUNED                0
+#define CTRL_PID_NO_FF            1
+#define CTRL_P_FF                 2
+#define CTRL_P_ONLY               3
+
+#define CTRL_VARIANT              CTRL_TUNED
+
+#if CTRL_VARIANT == CTRL_TUNED
+#define CTRL_VARIANT_NAME         "CTRL_TUNED"
+#elif CTRL_VARIANT == CTRL_PID_NO_FF
+#define CTRL_VARIANT_NAME         "CTRL_PID_NO_FF"
+#elif CTRL_VARIANT == CTRL_P_FF
+#define CTRL_VARIANT_NAME         "CTRL_P_FF"
+#elif CTRL_VARIANT == CTRL_P_ONLY
+#define CTRL_VARIANT_NAME         "CTRL_P_ONLY"
+#else
+#error "unknown CTRL_VARIANT"
+#endif
+/* The untuned variants lag far behind the setpoint (P alone needs ~90 mm of error to
+ * make the ~0.74 duty that 300 mm/s takes), which would trip the tracking-error
+ * faults meant for wrong motor/gyro signs. Variant builds use these looser limits. */
+#define CTRL_VARIANT_MAX_FWD_ERROR_MM  250.0f
+#define CTRL_VARIANT_MAX_ROT_ERROR_DEG 150.0f
+
 /* TEST_MODE_MOTORS: which side to drive. Only one DRV8838 is fitted during bring-up:
  * U1 drives the RIGHT motor, U2 the LEFT. An unfitted side is harmless (it just
  * reports "no movement"). */
@@ -54,10 +86,11 @@
 #define DIST_CAL_ACCEL_MM_S2      500.0f
 
 /* TEST_MODE_MOTION_FORWARD: MOTION_TEST_CELLS straight at the search speed, recorded
- * every 10 ms and printed after the stop (2 cells: long enough to cruise at speed). */
-#define MOTION_TEST_CELLS         3u
-#define MOTION_TEST_SPEED_MM_S    340.0f   /* fast-run speed check (2026-11-28) */
-#define MOTION_TEST_ACCEL_MM_S2   FAST_ACCEL_MM_S2
+ * every 10 ms and printed after the stop (2 cells: long enough to cruise at speed).
+ * Also the speed of TEST_MODE_WALL_CENTER. */
+#define MOTION_TEST_CELLS         2u
+#define MOTION_TEST_SPEED_MM_S    SEARCH_SPEED_MM_S
+#define MOTION_TEST_ACCEL_MM_S2   SEARCH_ACCEL_MM_S2
 #define MOTION_TEST_HOLD_MS       1000u
 
 /* TEST_MODE_WALL_CENTER: straight run of WALL_TEST_CELLS in a corridor with walls on
