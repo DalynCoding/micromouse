@@ -1,0 +1,2 @@
+Bench notes - one line per unusual run (hand-stopped, fault, re-run, battery swap).
+Format: <log file name>: <what happened>

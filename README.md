@@ -12,6 +12,24 @@ centre cells, saves the map to flash, then makes fast runs along the shortest pr
 
 `CLAUDE.md` is the reference for hardware facts, the pin map and design decisions.
 
+## Demo video
+
+[![Micromouse demo video](https://img.youtube.com/vi/SvjheBqgeXk/hqdefault.jpg)](https://youtube.com/shorts/SvjheBqgeXk?si=-4ymN-cklw7yJPUr)
+
+▶ **[Watch the micromouse solving the maze (YouTube)](https://youtube.com/shorts/SvjheBqgeXk?si=-4ymN-cklw7yJPUr)**
+
+## Results
+
+Controller tuning and test results (ENGR 3540): [docs/results/RESULTS.md](docs/results/RESULTS.md):
+- tuning history and method
+- control structure
+- a controller comparison (tuned PID + feed-forward vs. PID without feed-forward, P + FF and P only)
+- wall centring
+- maze run times
+
+The bench procedure is in [docs/results/RUNBOOK.md](docs/results/RUNBOOK.md). The figures
+come from `tools/plots/make_plots.py`.
+
 ## Folder layout
 
 ```
@@ -24,9 +42,12 @@ firmware/        STM32CubeIDE project (CubeMX-generated; see docs/cubemx-setup.m
     maze/        pure C maze map, floodfill, planner (also used by tests and the sim)
 tests/           host unit tests for maze/floodfill/planner and profile/pid (gcc, make)
 tools/sim/       runs App/maze in the mms simulator (+ headless mock)
+tools/bench/     flash_test.sh - build + flash one controller-comparison test
+tools/plots/     make_plots.py - metrics and figures from the bench logs
 hardware/        KiCad project, custom symbols/footprints, vendor 3D models
 cad/             STEP exports from Onshape
 docs/            setup notes, calibration logs
+  results/       RESULTS.md, RUNBOOK.md, logs/, metrics, figures
 ```
 
 ## Status
