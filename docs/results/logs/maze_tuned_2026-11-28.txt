@@ -1,0 +1,46 @@
+# Transcribed 2026-11-29 from the 2026-11-28 Bluetooth captures of the practice maze
+# (the original capture files were lost when the scratch folder was cleared).
+# Run times and fast-run path: the full run with smooth-turn fast runs (2026-11-28 ~15:40);
+# its fast run 2 was stopped by hand and is left out.
+# Maze map: printed by the mouse back at the start after the 300 mm/s search and return
+# (2026-11-28 ~13:22); both runs searched the identical route and mapped the same walls.
+controller: CTRL_TUNED
+maze program: place the robot in the start cell, back against the wall,
+countdown: keep the robot still
+gyro bias -3897 mdps
+search to goal
+reached (4,4) n
+search to goal time: 72.12 s
+search to start
+reached (0,0) s
+search to start time: 29.67 s
+saving maze...
+maze saved
+shortest path proven
++---+---+---+---+---+---+---+---+---+---+
+|   :   :   :   :   :   :   :   :   :   |
++...+...+...+...+...+...+...+...+...+...+
+|   :   :   :   :   :   :   :   :   :   |
++...+...+...+...+...+...+...+...+...+...+
+|   :   :   :   :   :   :   :   :   :   |
++---+...+...+...+...+...+...+...+...+...+
+|   |   :   :   :   :   :   :   :   :   |
++   +---+...+...+...+...+...+...+...+...+
+|       |   :   : G : G :   :   :   :   |
++---+   +---+---+   +...+...+...+...+...+
+|       |       | G   G :   :   :   :   |
++   +---+   +   +   +---+...+...+...+...+
+|           |   |           :   :   :   |
++---+---+   +   +---+   +---+---+---+---+
+|       |   |       |                   |
++   +   +---+   +   +---+---+---+---+   +
+|   |       |   |   |                   |
++   +---+   +---+   +   +---+---+---+---+
+| v |                       :   :   :   |
++---+---+---+---+---+---+---+---+---+---+
+stopped back at the start (APP_RUN_UNTIL)
+fast run 1 at 340 mm/s
+gyro bias -3897 -> -3879 mdps, heading trim 17.3 deg
+path: 26 moves, 22 cells
+fast run reached (4,4) n
+fast run time: 20.29 s

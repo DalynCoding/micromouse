@@ -1,2 +1,6 @@
 Bench notes - one line per unusual run (hand-stopped, fault, re-run, battery swap).
 Format: <log file name>: <what happened>
+2026-11-29: forward/turn/wall logs recorded in one TEST_MODE_CTRL_COMPARE session (one run per
+  variant; raw capture in raw/compare_session.txt). No hand stops, no faults.
+maze_tuned_2026-11-28.txt: transcribed from the 2026-11-28 captures (see its header); no new
+  maze run was made.

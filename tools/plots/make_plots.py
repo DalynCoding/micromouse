@@ -266,10 +266,19 @@ def turn_metrics(rec):
 
 
 def wall_series(rec):
+    """Off-centre offset (R - L) / 2 along the run. Samples where a sensor looks into a
+    wall joint or gap are masked, as the firmware rejects them: there the corridor width
+    L + R departs from its median by more than WALL_JOINT_MM."""
     L, R = rec["L_mm"], rec["R_mm"]
     valid = (L > 0) & (R > 0)
+    width = np.where(valid, L + R, np.nan)
+    if np.any(valid):
+        valid &= np.abs(width - np.nanmedian(width)) <= WALL_JOINT_MM
     off = np.where(valid, (R - L) / 2.0, np.nan)
     return rec["pos_mm"], off
+
+
+WALL_JOINT_MM = 10.0
 
 
 def wall_metrics(rec):
@@ -620,7 +629,9 @@ def fig_f4(walls, outdir, kind, st):
     ax.set_xlabel("Distance driven (mm)")
     ax.set_ylabel("Off-centre (mm)")
     ax.set_title("Wall centring from a ~20 mm offset (300 mm/s)")
-    ax.legend(loc="best")
+    ax.legend(loc="lower right")
+    ax.text(0.01, 0.97, "gaps: wall joints, readings rejected", transform=ax.transAxes,
+            ha="left", va="top", fontsize=st["small"], color=INK2)
     save(fig, outdir, kind, "F4_wall_centring", st)
     return True
 
@@ -666,7 +677,7 @@ def draw_maze(ax, mz, route, st):
     for gx, gy in mz["goals"]:
         ax.add_patch(plt.Rectangle((gx + 0.06, gy + 0.06), 0.88, 0.88,
                                    color="#e9f2fd", zorder=0))
-    ax.text(0.22, 0.2, "S", ha="center", va="center", fontsize=st["small"], color=INK2)
+    ax.text(0.5, 0.2, "S", ha="center", va="center", fontsize=st["small"], color=INK2)
     if mz["goals"]:
         gx = np.mean([g[0] for g in mz["goals"]]) + 0.5
         gy = np.mean([g[1] for g in mz["goals"]]) + 0.5

@@ -330,6 +330,15 @@ limits in variant builds; the maze program refuses to run unless tuned). Every t
 and restores `config.h`; `docs/results/RUNBOOK.md` is the bench procedure;
 `tools/plots/make_plots.py` turns `docs/results/logs/*.txt` into metrics and figures
 (F1–F6); `docs/results/RESULTS.md` holds the tuning history and control structure.
+2026-11-29 – **controller comparison measured** (one `TEST_MODE_CTRL_COMPARE` session:
+`CTRL_RUNTIME` build, one KEY press per test, ST-Link connected only to flash). Forward,
+2 cells at 300 mm/s – max / RMS error, stop error: tuned 3.2 / 1.7 / −1.6 mm; PID no FF
+66.4 / 58.6 / +7.0 mm (integral windup); P + FF 2.1 / 1.7 / −0.5 mm; P only
+89.7 / 78.1 / −12.1 mm (static friction predicts ≈11 mm). Turns, 4 × 90° at 300 deg/s –
+overshoot / final error: tuned 0.4° / +0.35°; PID no FF 3.9° / +3.8°; P + FF 2.1° / +2.1°
+(stuck: P can't beat pivot friction below ~8° of error); P only 0 / −7.8°. Wall centring
+from −18.5 mm: inside ±3 mm after 165 mm, −0.8 mm at the end. Logs, metrics and figures in
+`docs/results/`.
 
 ## Firmware architecture
 
